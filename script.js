@@ -718,27 +718,63 @@ function stepTwist(dt) {
   });
 }
 
+function paintClock(sprite) {
+  const canvas = sprite.userData.canvas;
+  const g = canvas.getContext("2d");
+  const w = canvas.width;
+  g.clearRect(0, 0, w, w);
+  const cx = w / 2;
+  const cy = w / 2;
+  const rad = w * 0.40;
+  g.beginPath();
+  g.arc(cx, cy, rad, 0, Math.PI * 2);
+  g.fillStyle = "rgba(8, 10, 20, 0.9)";
+  g.fill();
+  g.lineWidth = 7;
+  g.strokeStyle = "#ead7aa";
+  g.stroke();
+  g.strokeStyle = "#ead7aa";
+  g.lineCap = "round";
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const inner = i % 3 === 0 ? 0.68 : 0.8;
+    g.lineWidth = i % 3 === 0 ? 3 : 1.5;
+    g.beginPath();
+    g.moveTo(cx + Math.sin(a) * rad * inner, cy - Math.cos(a) * rad * inner);
+    g.lineTo(cx + Math.sin(a) * rad * 0.9, cy - Math.cos(a) * rad * 0.9);
+    g.stroke();
+  }
+  const a = sprite.userData.angle || 0;
+  g.strokeStyle = "#fff6dc";
+  g.lineWidth = 4;
+  g.beginPath();
+  g.moveTo(cx, cy);
+  g.lineTo(cx + Math.sin(a) * rad * 0.58, cy - Math.cos(a) * rad * 0.58);
+  g.stroke();
+  g.beginPath();
+  g.arc(cx, cy, 4, 0, Math.PI * 2);
+  g.fillStyle = "#fff6dc";
+  g.fill();
+  sprite.userData.tex.needsUpdate = true;
+}
+
 function makeClocks() {
   for (let i = 0; i < 3; i++) {
-    const g = new THREE.Group();
-    const face = new THREE.Mesh(
-      new THREE.CircleGeometry(1, 24),
-      new THREE.MeshBasicMaterial({ color: 0x101018, side: THREE.DoubleSide })
-    );
-    const rim = new THREE.Mesh(
-      new THREE.RingGeometry(0.86, 1, 28),
-      new THREE.MeshBasicMaterial({ color: 0xf0d7a2, side: THREE.DoubleSide })
-    );
-    const hand = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.72, 0.1),
-      new THREE.MeshBasicMaterial({ color: 0xfff0c8, side: THREE.DoubleSide })
-    );
-    hand.position.x = 0.28;
-    const pivot = new THREE.Group();
-    pivot.add(hand);
-    g.add(face, rim, pivot);
-    g.userData.pivot = pivot;
-    clockGroup.add(g);
+    const canvas = document.createElement("canvas");
+    canvas.width = 160;
+    canvas.height = 160;
+    const tex = new THREE.CanvasTexture(canvas);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false
+    }));
+    sprite.userData.canvas = canvas;
+    sprite.userData.tex = tex;
+    sprite.userData.angle = i * 1.4;
+    sprite.renderOrder = 6;
+    paintClock(sprite);
+    clockGroup.add(sprite);
   }
 }
 
@@ -749,17 +785,19 @@ function placeClocks() {
   clockGroup.children.forEach((g, i) => {
     const r = Math.min(R_MAX * 0.9, Math.max(radii[i], collapsed() ? rs * 1.2 : R_STAR * 1.05));
     g.userData.r = r;
-    g.position.copy(embed(r, 0.55 + i * 0.15));
-    g.scale.setScalar(0.16 + 0.01 * r);
+    const p = embed(r, 0.55 + i * 0.15);
+    p.y += 0.55;
+    g.position.copy(p);
+    const d = 0.7 + 0.04 * r;
+    g.scale.set(d, d, 1);
   });
 }
 
 function stepClocks(dt) {
   clockGroup.children.forEach((g) => {
     const rate = lapseAt(g.userData.r);
-    g.userData.angle = (g.userData.angle || 0) - dt * rate * 1.7;
-    g.userData.pivot.rotation.z = g.userData.angle;
-    g.lookAt(camera.position);
+    g.userData.angle = (g.userData.angle || 0) + dt * rate * 1.4;
+    paintClock(g);
   });
 }
 
