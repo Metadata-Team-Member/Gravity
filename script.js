@@ -40,7 +40,9 @@ let twistGroup;
 let plungeMesh;
 let plungeTrailLine;
 let plungeTrail = [];
+let plungePhase = "fall";
 let plungeFade = 1;
+let shardMeshes = [];
 let plungeR = 6;
 let plungeHold = 0;
 const plungePhi = 2.35;
@@ -228,8 +230,23 @@ function init() {
     opacity: 0.9,
     depthWrite: false
   }));
-  plungeTrailLine.renderOrder = 5;
+  plungeTrailLine.visible = false;
   scene.add(plungeTrailLine);
+
+  for (let i = 0; i < 8; i++) {
+    const shard = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTexture(),
+      color: 0xfff4e4,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    }));
+    shard.visible = false;
+    shard.renderOrder = 6;
+    scene.add(shard);
+    shardMeshes.push(shard);
+  }
 
   for (let i = 0; i < RAIN_N; i++) rain.push(spawnRain());
   rainGeom = new THREE.BufferGeometry();
@@ -779,16 +796,19 @@ function makeClocks() {
 }
 
 function placeClocks() {
-  const inner = collapsed() ? rs * 1.45 : R_STAR * 1.25;
-  const mid = collapsed() ? Math.min(R_MAX * 0.55, Math.max(3 * rs, rs * 4)) : R_MAX * 0.5;
-  const radii = [inner, mid, R_MAX * 0.82];
+  const outer = R_MAX * 0.9;
+  const inner = collapsed() ? rs * 1.008 : R_STAR * 1.04;
+  const mid = inner + (outer - inner) * 0.5;
+  const radii = [inner, mid, outer];
+  const phis = [0.15, 2.35, 4.55];
+  const scales = [0.52, 0.85, 1.15];
   clockGroup.children.forEach((g, i) => {
-    const r = Math.min(R_MAX * 0.9, Math.max(radii[i], collapsed() ? rs * 1.2 : R_STAR * 1.05));
+    const r = radii[i];
     g.userData.r = r;
-    const p = embed(r, 0.55 + i * 0.15);
-    p.y += 0.55;
+    const p = embed(r, phis[i]);
+    p.y += 0.7;
     g.position.copy(p);
-    const d = 0.7 + 0.04 * r;
+    const d = scales[i];
     g.scale.set(d, d, 1);
   });
 }
@@ -796,7 +816,7 @@ function placeClocks() {
 function stepClocks(dt) {
   clockGroup.children.forEach((g) => {
     const rate = lapseAt(g.userData.r);
-    g.userData.angle = (g.userData.angle || 0) + dt * rate * 1.4;
+    g.userData.angle = (g.userData.angle || 0) + dt * rate * 2.6;
     paintClock(g);
   });
 }
@@ -825,13 +845,28 @@ function stepDots(dt) {
   });
 }
 
+function clearShards() {
+  shardMeshes.forEach((s) => {
+    s.visible = false;
+    s.material.opacity = 0;
+  });
+}
+
 function resetPlunge() {
   plungeR = collapsed()
-    ? Math.min(R_MAX * 0.78, Math.max(rs * 4.2, rs * 1.8))
-    : Math.min(R_MAX * 0.72, R_STAR * 2.5);
+    ? Math.min(R_MAX * 0.8, Math.max(rs * 3.2, rs * 2.2))
+    : Math.min(R_MAX * 0.72, R_STAR * 2.6);
   plungeHold = 0;
   plungeFade = 0;
+  plungePhase = "fall";
   plungeTrail = [];
+  clearShards();
+  if (plungeTrailLine) plungeTrailLine.geometry.setDrawRange(0, 0);
+}
+
+function plungeGoal() {
+  if (!collapsed()) return R_STAR;
+  return (slice === "pg" ? rPlus() : rs) * 1.02;
 }
 
 function plungePosition() {
@@ -840,81 +875,66 @@ function plungePosition() {
     : embed(Math.max(plungeR, 0.05), plungePhi);
 }
 
-function drawPlungeTrail() {
-  const n = plungeTrail.length;
-  if (n < 2) {
-    plungeTrailLine.geometry.setDrawRange(0, 0);
-    return;
-  }
-  const pos = plungeTrailLine.geometry.attributes.position.array;
-  const col = plungeTrailLine.geometry.attributes.color.array;
-  for (let i = 0; i < n; i++) {
-    const p = plungeTrail[i];
-    const k = n < 2 ? 1 : i / (n - 1);
-    pos[i * 3] = p.x;
-    pos[i * 3 + 1] = p.y;
-    pos[i * 3 + 2] = p.z;
-    col[i * 3] = 0.55 + 0.45 * k;
-    col[i * 3 + 1] = 0.62 + 0.38 * k;
-    col[i * 3 + 2] = 0.75 + 0.25 * k;
-  }
-  plungeTrailLine.geometry.setDrawRange(0, n);
-  plungeTrailLine.geometry.attributes.position.needsUpdate = true;
-  plungeTrailLine.geometry.attributes.color.needsUpdate = true;
-  plungeTrailLine.geometry.computeBoundingSphere();
+function beginBreakup() {
+  plungePhase = "break";
+  plungeHold = 0;
+  const p = plungePosition();
+  shardMeshes.forEach((s, i) => {
+    const a = (i / shardMeshes.length) * Math.PI * 2;
+    s.position.copy(p);
+    s.userData.vx = Math.cos(a) * 0.22;
+    s.userData.vy = 0.05 + (i % 3) * 0.04;
+    s.userData.vz = Math.sin(a) * 0.22;
+    s.visible = true;
+    s.material.opacity = 0.75;
+    s.scale.set(0.18, 0.18, 1);
+  });
 }
 
 function stepPlunge(dt) {
-  const visual = Math.max(rs, 0.4) * 2.2;
-  const rSafe = Math.max(plungeR, 1e-3);
-  plungeFade = Math.min(1, plungeFade + dt * 1.6);
-  if (slice === "pg") {
-    const v1 = riverBeta(rSafe);
-    const trial = Math.max(1e-3, rSafe - v1 * visual * dt);
-    const v2 = riverBeta(trial);
-    plungeR = rSafe - 0.5 * (v1 + v2) * visual * dt;
-    const core = collapsed() ? Math.max(0.1 * rPlus(), 0.05) : R_STAR;
-    if (!collapsed() && plungeR <= R_STAR) {
-      plungeR = R_STAR;
-      plungeHold += dt;
-      if (plungeHold > 0.7) resetPlunge();
-    } else if (collapsed() && plungeR <= core) {
-      resetPlunge();
-    } else if (collapsed()) {
-      const fadeStart = core * 2.4;
-      if (plungeR < fadeStart) {
-        const near = Math.max(0, (plungeR - core) / (fadeStart - core));
-        plungeFade = Math.min(plungeFade, 0.25 + 0.75 * near);
-      }
+  const goal = plungeGoal();
+  if (plungePhase === "fall") {
+    plungeFade = Math.min(1, plungeFade + dt * 1.4);
+    const visual = 0.65 + rs * 0.22;
+    let vr;
+    if (slice === "pg") vr = -riverBeta(Math.max(plungeR, goal)) * visual;
+    else {
+      const alpha = Math.max(0, 1 - rs / Math.max(plungeR, rs * 1.001));
+      vr = -Math.max(alpha, 0.08) * Math.sqrt(rs / Math.max(plungeR, rs)) * visual;
     }
-  } else if (!collapsed()) {
-    const alpha = Math.max(0, 1 - rs / rSafe);
-    const v1 = alpha * Math.sqrt(rs / rSafe);
-    plungeR += -v1 * visual * dt;
-    if (plungeR <= R_STAR) {
-      plungeR = R_STAR;
-      plungeHold += dt;
-      if (plungeHold > 0.8) resetPlunge();
+    plungeR += vr * dt;
+    if (plungeR <= goal) {
+      plungeR = goal;
+      plungePhase = "hold";
+      plungeHold = 0;
+      plungeFade = 1;
     }
+  } else if (plungePhase === "hold") {
+    plungeR = goal;
+    plungeFade = 1;
+    plungeHold += dt;
+    if (plungeHold > 1.25) beginBreakup();
   } else {
-    const alpha = Math.max(0, 1 - rs / rSafe);
-    const v1 = alpha * Math.sqrt(rs / Math.max(rSafe, rs));
-    plungeR += -v1 * visual * dt;
-    if (plungeR < rs * 1.02) {
-      plungeR = Math.max(plungeR, rs * 1.008);
-      plungeHold += dt;
-      if (plungeHold > 2.6) resetPlunge();
-    }
+    plungeR = goal;
+    plungeHold += dt;
+    const u = Math.min(1, plungeHold / 1.7);
+    plungeFade = 1 - u;
+    shardMeshes.forEach((s) => {
+      if (!s.visible) return;
+      s.position.x += s.userData.vx * dt;
+      s.position.y += s.userData.vy * dt;
+      s.position.z += s.userData.vz * dt;
+      s.material.opacity = Math.max(0, 0.75 * (1 - u));
+      const k = 0.16 * (1.4 - u);
+      s.scale.set(k, k, 1);
+    });
+    if (u >= 1) resetPlunge();
   }
   const p = plungePosition();
-  if (plungeFade > 0.2) plungeTrail.push(p.clone());
-  if (plungeTrail.length > 42) plungeTrail.splice(0, plungeTrail.length - 42);
   plungeMesh.position.copy(p);
-  plungeMesh.material.opacity = 0.35 + 0.65 * plungeFade;
-  const speed = Math.min(1, riverBeta(Math.max(plungeR, rs * 0.5)));
-  const s = (0.42 + 0.28 * speed) * (0.75 + 0.25 * plungeFade);
+  plungeMesh.material.opacity = plungeFade;
+  const s = 0.5 * (0.35 + 0.65 * plungeFade);
   plungeMesh.scale.set(s, s, 1);
-  drawPlungeTrail();
 }
 
 function spawnRain() {
@@ -1219,25 +1239,25 @@ function renderKey() {
   if (renderKey.sig === sig) return;
   renderKey.sig = sig;
   const items = [
-    ["#8eb4ff", "Grid — this slice of space. In the rain frame the lines stay straight."],
-    ["#ffffff", "White dot — fell from rest at infinity. The trail is where it just was."],
-    ["#f0d7a2", "Clocks — proper time. The hand is the lapse, so it runs slower close in."]
+    ["#8eb4ff", "Spacetime"],
+    ["#ffffff", "Test mass"],
+    ["#f0d7a2", "Clocks"]
   ];
-  if (slice === "pg") items.push(["#ff8844", "Streaks — the river of space. Blue is slow, red is fast. They are not stars."]);
+  if (slice === "pg") items.push(["#ff8844", "Infalling space"]);
   if (chi <= 0.02) {
-    items.push(["#7ee0ff", "Cyan — a massive particle in orbit."]);
-    items.push(["#ffe29a", "Yellow — light. The small dots ride those rays."]);
-    items.push(["#ffb03a", "Amber ring — photon sphere, 1.5 rs."]);
-    items.push(["#5ddeaf", "Teal ring — innermost stable orbit, 3 rs."]);
+    items.push(["#7ee0ff", "Orbiting mass"]);
+    items.push(["#ffe29a", "Photon"]);
+    items.push(["#ffb03a", "Photon sphere"]);
+    items.push(["#5ddeaf", "Innermost stable orbit"]);
   } else if (slice === "pg" && collapsed()) {
-    items.push(["#9fd4ff", "Blue arrows — zero-angular-momentum frames being dragged. Not the river."]);
-    items.push(["#ff9944", "Orange wire — the ergosphere."]);
-    items.push(["#5ddeaf", "Teal rings — prograde and retrograde innermost orbits."]);
+    items.push(["#9fd4ff", "Dragged observers"]);
+    items.push(["#ff9944", "Ergosphere"]);
+    items.push(["#5ddeaf", "Innermost stable orbits"]);
   }
   items.push(collapsed()
-    ? ["#ff3300", "Red ring — the event horizon."]
-    : ["#ffe2b0", "Cream ring — the surface of the star."]);
-  if (inHawkingRange()) items.push(["#ffb070", "Soft sparks — where Hawking modes start. Not the real emission rate."]);
+    ? ["#ff3300", "Event horizon"]
+    : ["#ffe2b0", "Star"]);
+  if (inHawkingRange()) items.push(["#ffb070", "Hawking radiation"]);
   const ul = document.getElementById("key");
   ul.replaceChildren();
   items.forEach((pair) => {
