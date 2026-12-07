@@ -24,6 +24,9 @@ let weakDeflection = null;
 let weakExpected = null;
 let orbitAdvance = null;
 let orbitWeak = null;
+let retAdvance = null;
+let proShown = false;
+let retShown = false;
 
 let scene, camera, renderer;
 let gridGroup, rayGroup, markerGroup, clockGroup;
@@ -652,6 +655,149 @@ function traceTimelike(rp, ra) {
   return { pts, advance, weak };
 }
 
+function kerrRadial(r, E, L) {
+  const M = massGeom();
+  const a = aSpin();
+  const P = E * (r * r + a * a) - a * L;
+  const delta = r * r - 2 * M * r + a * a;
+  return P * P - delta * (r * r + (L - a * E) * (L - a * E));
+}
+
+function kerrPhiDot(r, E, L) {
+  const M = massGeom();
+  const a = aSpin();
+  const alpha = 1 - 2 * M / r;
+  const beta = 2 * M * a / r;
+  const gamma = r * r + a * a + 2 * M * a * a / r;
+  const denom = alpha * gamma + beta * beta;
+  if (!(Math.abs(denom) > 1e-10)) return 0;
+  return (alpha * L + beta * E) / denom;
+}
+
+function solveKerrEL(rp, ra, prograde) {
+  const M = massGeom();
+  const fp = Math.max(1e-4, 1 - 2 * M / rp);
+  const fa = Math.max(1e-4, 1 - 2 * M / ra);
+  const denom = fp / (rp * rp) - fa / (ra * ra);
+  const L2 = (fa - fp) / denom;
+  if (!(L2 > 0) || !isFinite(L2)) return null;
+  let L = Math.sqrt(L2) * (prograde ? 1 : -1);
+  let E = Math.sqrt(fp * (1 + L2 / (rp * rp)));
+  for (let k = 0; k < 30; k++) {
+    const f1 = kerrRadial(rp, E, L);
+    const f2 = kerrRadial(ra, E, L);
+    if (Math.abs(f1) < 1e-8 * rp ** 4 && Math.abs(f2) < 1e-8 * ra ** 4) break;
+    const hE = 1e-6;
+    const hL = 1e-6;
+    const j11 = (kerrRadial(rp, E + hE, L) - f1) / hE;
+    const j12 = (kerrRadial(rp, E, L + hL) - f1) / hL;
+    const j21 = (kerrRadial(ra, E + hE, L) - f2) / hE;
+    const j22 = (kerrRadial(ra, E, L + hL) - f2) / hL;
+    const det = j11 * j22 - j12 * j21;
+    if (!(Math.abs(det) > 1e-18)) return null;
+    E += (-f1 * j22 + j12 * f2) / det;
+    L += (-j11 * f2 + j21 * f1) / det;
+  }
+  if (Math.abs(kerrRadial(rp, E, L)) > 1e-4 * rp ** 4) return null;
+  if (!(E > 0 && E < 1)) return null;
+  return { E, L };
+}
+
+function traceKerrOrbit(rp, ra, prograde) {
+  const sol = solveKerrEL(rp, ra, prograde);
+  if (!sol) return null;
+  const E = sol.E;
+  const L = sol.L;
+  const dir = prograde ? 1 : -1;
+  const dphi = 0.006;
+  let r = rp + 1e-3;
+  let sign = 1;
+  let phi = prograde ? 0.4 : 2.8;
+  const pts = [];
+  const hits = [];
+  let guard = 0;
+  const floor = Math.max(rPlus() * 1.01, rs * 0.5);
+  for (let i = 0; i < 160000; i++) {
+    const ph = kerrPhiDot(r, E, L);
+    const f = kerrRadial(r, E, L) / r ** 4;
+    if (!(f > 0) || !isFinite(ph) || Math.abs(ph) < 1e-8) {
+      sign *= -1;
+      r += sign * 1e-3;
+      guard++;
+      if (guard > 12) break;
+      continue;
+    }
+    guard = 0;
+    const rn = r + dir * dphi * sign * Math.sqrt(f) / ph;
+    const fn = rn > floor ? kerrRadial(rn, E, L) / rn ** 4 : -1;
+    if (!(fn > 0)) {
+      sign *= -1;
+      if (sign > 0) {
+        hits.push(phi);
+        if (hits.length >= 2) break;
+      }
+      continue;
+    }
+    r = rn;
+    phi += dir * dphi;
+    pts.push({ r, phi });
+  }
+  if (pts.length < 8) return null;
+  const advance = hits.length >= 2 ? Math.abs(hits[1] - hits[0]) - 2 * Math.PI : null;
+  return { pts, advance };
+}
+
+function embedOrbit(r, phi) {
+  if (slice === "pg") {
+    const R = cylRadius(r);
+    return new THREE.Vector3(R * Math.cos(phi), 0, R * Math.sin(phi));
+  }
+  return embed(r, phi);
+}
+
+function pushOrbit(points, color, kerr) {
+  if (!points || points.length < 2) return;
+  const geom = new THREE.BufferGeometry().setFromPoints(points.map((p) => (
+    kerr ? embedOrbit(p.r, p.phi) : embed(p.r, p.phi)
+  )));
+  const line = new THREE.Line(geom, new THREE.LineBasicMaterial({
+    color, transparent: true, opacity: 0.95, depthWrite: false
+  }));
+  line.renderOrder = 3;
+  rayGroup.add(line);
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.09, 12, 10),
+    new THREE.MeshBasicMaterial({ color })
+  );
+  scene.add(mesh);
+  rayDots.push({ pts: points, t: Math.random(), mesh, timed: false, kerr: !!kerr });
+}
+
+function buildKerrOrbits() {
+  proShown = false;
+  retShown = false;
+  function one(prograde, color) {
+    const isco = iscoBL(prograde);
+    const rp = Math.max(isco * 1.15, rPlus() * 1.25);
+    const ra = Math.min(R_MAX * 0.86, Math.max(rp * 1.42, rp + 1.8));
+    if (!(ra > rp * 1.18)) return null;
+    const traced = traceKerrOrbit(rp, ra, prograde);
+    if (!traced) return null;
+    pushOrbit(traced.pts, color, true);
+    return traced.advance;
+  }
+  const pro = one(true, 0x7ee0ff);
+  if (pro != null && isFinite(pro)) {
+    orbitAdvance = pro;
+    proShown = true;
+  }
+  const ret = one(false, 0xd2a6ff);
+  if (ret != null && isFinite(ret)) {
+    retAdvance = ret;
+    retShown = true;
+  }
+}
+
 function pushRay(points, color, timed) {
   if (!points || points.length < 2) return;
   const geom = new THREE.BufferGeometry().setFromPoints(points.map((p) => embed(p.r, p.phi)));
@@ -673,7 +819,13 @@ function buildRays() {
   weakExpected = null;
   orbitAdvance = null;
   orbitWeak = null;
-  if (chi > 0.02) return;
+  retAdvance = null;
+  proShown = false;
+  retShown = false;
+  if (chi > 0.02) {
+    if (collapsed()) buildKerrOrbits();
+    return;
+  }
   const rpWeak = Math.min(R_MAX * 0.72, Math.max(collapsed() ? rs * 6 : R_STAR * 2.5, rs * 5));
   if (rpWeak > 1.5 * rs + 0.2 && rpWeak < R_MAX) {
     const traced = traceScatter(rpWeak, false);
@@ -742,7 +894,7 @@ function paintClock(sprite) {
   g.clearRect(0, 0, w, w);
   const cx = w / 2;
   const cy = w / 2;
-  const rad = w * 0.40;
+  const rad = w * 0.34;
   g.beginPath();
   g.arc(cx, cy, rad, 0, Math.PI * 2);
   g.fillStyle = "rgba(8, 10, 20, 0.9)";
@@ -772,14 +924,20 @@ function paintClock(sprite) {
   g.arc(cx, cy, 4, 0, Math.PI * 2);
   g.fillStyle = "#fff6dc";
   g.fill();
+  if (sprite.userData.rateText) {
+    g.font = "bold 28px system-ui, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(sprite.userData.rateText, cx, cy + rad + 16);
+  }
   sprite.userData.tex.needsUpdate = true;
 }
 
 function makeClocks() {
   for (let i = 0; i < 3; i++) {
     const canvas = document.createElement("canvas");
-    canvas.width = 160;
-    canvas.height = 160;
+    canvas.width = 200;
+    canvas.height = 200;
     const tex = new THREE.CanvasTexture(canvas);
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
       map: tex,
@@ -801,10 +959,14 @@ function placeClocks() {
   const mid = inner + (outer - inner) * 0.5;
   const radii = [inner, mid, outer];
   const phis = [0.15, 2.35, 4.55];
-  const scales = [0.52, 0.85, 1.15];
+  const far = lapseAt(radii[2]);
+  const scales = [0.82, 1.0, 1.25];
   clockGroup.children.forEach((g, i) => {
     const r = radii[i];
     g.userData.r = r;
+    const here = lapseAt(r);
+    const q = far > 1e-8 ? here / far : 0;
+    g.userData.rateText = q >= 0.995 ? "1×" : q < 0.005 ? "0×" : q.toFixed(2) + "×";
     const p = embed(r, phis[i]);
     p.y += 0.7;
     g.position.copy(p);
@@ -825,12 +987,13 @@ function stepDots(dt) {
   rayDots.forEach((path) => {
     const pts = path.pts;
     if (pts.length < 2) return;
+    const at = (pt) => path.kerr ? embedOrbit(pt.r, pt.phi) : embed(pt.r, pt.phi);
     if (!path.timed) {
       path.t = (path.t + dt * 0.07) % 1;
       const f = path.t * (pts.length - 1);
       const i = Math.min(pts.length - 2, Math.floor(f));
       const u = f - i;
-      path.mesh.position.lerpVectors(embed(pts[i].r, pts[i].phi), embed(pts[i + 1].r, pts[i + 1].phi), u);
+      path.mesh.position.lerpVectors(at(pts[i]), at(pts[i + 1]), u);
       return;
     }
     const tEnd = pts[pts.length - 1].t || 1;
@@ -1235,7 +1398,7 @@ function writeThermo() {
 }
 
 function renderKey() {
-  const sig = slice + (chi > 0.02 ? "s" : "z") + (collapsed() ? "h" : "t") + (inHawkingRange() ? "q" : "n");
+  const sig = slice + (chi > 0.02 ? "s" : "z") + (collapsed() ? "h" : "t") + (inHawkingRange() ? "q" : "n") + (proShown ? "p" : "") + (retShown ? "r" : "");
   if (renderKey.sig === sig) return;
   renderKey.sig = sig;
   const items = [
@@ -1249,10 +1412,14 @@ function renderKey() {
     items.push(["#ffe29a", "Photon"]);
     items.push(["#ffb03a", "Photon sphere"]);
     items.push(["#5ddeaf", "Innermost stable orbit"]);
-  } else if (slice === "pg" && collapsed()) {
-    items.push(["#9fd4ff", "Dragged observers"]);
-    items.push(["#ff9944", "Ergosphere"]);
-    items.push(["#5ddeaf", "Innermost stable orbits"]);
+  } else {
+    if (proShown) items.push(["#7ee0ff", "Prograde orbit"]);
+    if (retShown) items.push(["#d2a6ff", "Retrograde orbit"]);
+    if (slice === "pg" && collapsed()) {
+      items.push(["#9fd4ff", "Dragged observers"]);
+      items.push(["#ff9944", "Ergosphere"]);
+      items.push(["#5ddeaf", "Innermost stable orbits"]);
+    }
   }
   items.push(collapsed()
     ? ["#ff3300", "Event horizon"]
@@ -1283,7 +1450,7 @@ function updateHud() {
       : "Painlevé–Gullstrand slice · space is flat, space is falling";
     status = collapsed()
       ? (chi > 0.02
-        ? "Kerr rain. The lines stay straight. Streaks fall inward with no swirl. β = √(2Mr)/√(r²+a²) reaches light on the horizon. Blue arrows are zero-angular-momentum frames, dragged around. The orange wire is the ergosphere. The horizon is oblate."
+        ? "Kerr rain. The lines stay straight. Cyan is the prograde orbit and violet is the retrograde one. Streaks fall inward with no swirl. Blue arrows are dragged frames. The orange wire is the ergosphere."
         : "Rain frame. These lines stay straight at every mass. That is exact: this slice of space is flat. Mass only changes the flow v = √(rs/r), so the red region and the horizon grow. The white dot crosses the horizon. r = 0 is the singularity.")
       : "Rain frame outside the star. The lines stay straight. Mass speeds the fall. A spinning star is not the Kerr vacuum, so spin is drawn once a horizon exists.";
   } else {
@@ -1291,7 +1458,7 @@ function updateHud() {
     label.textContent = "Schwarzschild t = const · exact Flamm embedding";
     if (collapsed()) {
       status = chi > 0.02
-        ? "This funnel is exact only for zero spin. Switch to the rain frame to see the oblate horizon, the ergosphere, and frame drag."
+        ? "The funnel height is exact only for zero spin. Cyan and violet are the Kerr prograde and retrograde orbits."
         : "Curved slice. Height is the embedding of space, not an extra direction. The throat is the horizon: radial distance piles up there. The white dot falls from rest and freezes in this time coordinate. It has not stopped.";
     } else if (rs >= buch) {
       status = "Past the Buchdahl limit rs = (8/9)R. A static constant-density star cannot support this.";
@@ -1331,8 +1498,13 @@ function updateHud() {
       ? "Perihelion " + orbitAdvance.toFixed(2) + " rad/orbit, near 6πM/(a(1−e²)) = " + orbitWeak.toFixed(2)
       : "Perihelion " + orbitAdvance.toFixed(2) + " rad/orbit. Weak-field 6πM/(a(1−e²)) = " + orbitWeak.toFixed(2) + " — too close for that formula. The cyan curve is the geodesic.");
   }
-  if (chi > 0.02) {
-    parts.push("Spin is on, so the Schwarzschild light rays and the cyan orbit are hidden. The shadow curve is the Kerr one.");
+  if (chi > 0.02 && collapsed()) {
+    if (proShown && orbitAdvance != null) parts.push("Prograde periapsis advance " + orbitAdvance.toFixed(2) + " rad/orbit");
+    if (retShown && retAdvance != null) parts.push("Retrograde " + retAdvance.toFixed(2) + " rad/orbit");
+    else parts.push("The retrograde orbit does not fit in the box at this spin.");
+    parts.push("Those advances are from the Kerr geodesic. Light rays stay hidden, because the ones computed here are the non-spinning ones.");
+  } else if (chi > 0.02) {
+    parts.push("These orbits are the Kerr vacuum. They are drawn once a horizon forms.");
   }
   document.getElementById("defl").textContent = parts.join("  ·  ");
   drawShadow();
