@@ -24,6 +24,23 @@ body {
   border-radius: 12px;
   padding: 16px 18px;
   z-index: 10;
+  scrollbar-width: thin;
+  scrollbar-color: #2a2a2a #050505;
+}
+#ui::-webkit-scrollbar {
+  width: 10px;
+}
+#ui::-webkit-scrollbar-track {
+  background: #050505;
+  border-radius: 8px;
+}
+#ui::-webkit-scrollbar-thumb {
+  background: #1a1a1a;
+  border: 2px solid #050505;
+  border-radius: 8px;
+}
+#ui::-webkit-scrollbar-thumb:hover {
+  background: #2e2e2e;
 }
 
 h1 { font-size: 1.35rem; color: #c5d0ff; margin-bottom: 2px; }
@@ -80,10 +97,29 @@ button:hover { background: #1d2748; }
 #key {
   list-style: none;
   margin: 8px 0 4px;
-  padding: 0;
+  padding: 0 4px 0 0;
+  max-height: 168px;
+  overflow: auto;
   font-size: 0.75rem;
   line-height: 1.35;
   color: #c9d2f5;
+  scrollbar-width: thin;
+  scrollbar-color: #2a2a2a #050505;
+}
+#key::-webkit-scrollbar {
+  width: 8px;
+}
+#key::-webkit-scrollbar-track {
+  background: #050505;
+  border-radius: 8px;
+}
+#key::-webkit-scrollbar-thumb {
+  background: #161616;
+  border: 2px solid #050505;
+  border-radius: 8px;
+}
+#key::-webkit-scrollbar-thumb:hover {
+  background: #2e2e2e;
 }
 #key li {
   display: flex;
