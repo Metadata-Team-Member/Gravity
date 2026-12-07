@@ -42,6 +42,33 @@ button {
 }
 button:hover { background: #1d2748; }
 
+.field {
+  display: block;
+  font-size: 0.8rem;
+  margin: 6px 0;
+}
+.field input[type="range"] { width: 100%; margin-top: 4px; }
+.field select {
+  margin-left: 6px;
+  background: #12182c;
+  color: #e4e8ff;
+  border: 1px solid rgba(140, 170, 255, 0.4);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+#shadow {
+  display: block;
+  width: 220px;
+  height: 150px;
+  margin: 6px 0;
+  border-radius: 8px;
+}
+#thermo {
+  color: #ffd0b0;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  margin-bottom: 6px;
+}
 .readouts {
   display: flex;
   gap: 14px;

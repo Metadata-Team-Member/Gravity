@@ -17,12 +17,27 @@
       <span>M <b id="mValue">0</b></span>
       <span>α<sub>min</sub> <b id="lapseValue">1</b></span>
     </div>
+    <label class="field">Spin a/M <b id="spinValue">0</b>
+      <input id="spin" type="range" min="0" max="998" step="1" value="0">
+    </label>
+    <label class="field">Physical mass
+      <select id="massPick">
+        <option value="1.73e11">1.7×10¹¹ kg</option>
+        <option value="5.972e24">Earth</option>
+        <option value="1.98847e30" selected>Sun</option>
+        <option value="1.98847e31">10 Suns</option>
+        <option value="8.55e36">Sgr A*</option>
+        <option value="1.293e40">M87*</option>
+      </select>
+    </label>
+    <canvas id="shadow" width="220" height="150"></canvas>
+    <div id="thermo"></div>
     <div id="status"></div>
     <div id="hawking"></div>
     <div id="defl"></div>
-    <p class="info">Scroll changes r<sub>s</sub>. Ctrl+scroll zooms. Drag looks around. Cyan is a massive orbit. The white dot fell from rest at infinity. Yellow is light. The button changes the slice, not the spacetime.</p>
+    <p class="info">Scroll changes the diagram r<sub>s</sub>. Ctrl+scroll zooms. Drag looks around. Spin and the mass menu do not bend the rain-frame grid. Cyan and yellow are Schwarzschild geodesics, hidden once the hole spins.</p>
   </div>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script src="script.js?v=9"></script>
+  <script src="script.js?v=10"></script>
 </body>
 </html>
