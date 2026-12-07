@@ -79,11 +79,27 @@ function embedRain(r, theta, phi) {
 
 function flowColor(r) {
   const v = Math.sqrt(rs / Math.max(r, 1e-4));
-  if (v < 1) {
-    return [0.45 + 0.55 * v, 0.72 - 0.2 * v, 0.98 - 0.75 * v];
-  }
-  const k = Math.min(1, v - 1);
-  return [0.95, 0.18 * (1 - k), 0.1 * (1 - k)];
+  const u = Math.min(1, Math.pow(Math.min(v, 1), 0.55));
+  if (v <= 1) return [0.28 + 0.72 * u, 0.62 - 0.45 * u, 0.98 - 0.9 * u];
+  const k = Math.min(1, (v - 1) / 0.7);
+  return [1, 0.18 * (1 - k), 0.06 * (1 - k)];
+}
+
+function glowTexture() {
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext("2d");
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, "rgba(255,255,255,1)");
+  grd.addColorStop(0.18, "rgba(255,236,210,0.95)");
+  grd.addColorStop(0.42, "rgba(255,150,60,0.35)");
+  grd.addColorStop(1, "rgba(255,80,20,0)");
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
 }
 
 function lineColor(r) {
@@ -128,8 +144,10 @@ function init() {
   hawkingGeom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(MAX_Q * 3), 3));
   hawkingGeom.setAttribute("color", new THREE.BufferAttribute(new Float32Array(MAX_Q * 3), 3));
   hawkingGeom.setDrawRange(0, 0);
+  const spark = glowTexture();
   hawkingMat = new THREE.PointsMaterial({
-    size: 0.09,
+    map: spark,
+    size: 0.42,
     vertexColors: true,
     transparent: true,
     opacity: 0.95,
@@ -153,11 +171,13 @@ function init() {
   rainGeom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(RAIN_N * 3), 3));
   rainGeom.setAttribute("color", new THREE.BufferAttribute(new Float32Array(RAIN_N * 3), 3));
   rainPoints = new THREE.Points(rainGeom, new THREE.PointsMaterial({
-    size: 0.075,
+    map: glowTexture(),
+    size: 0.16,
     vertexColors: true,
     transparent: true,
     opacity: 0.9,
     depthWrite: false,
+    blending: THREE.AdditiveBlending,
     sizeAttenuation: true
   }));
   rainPoints.renderOrder = 4;
@@ -300,7 +320,7 @@ function addLattice() {
   geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geom.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   const line = new THREE.LineSegments(geom, new THREE.LineBasicMaterial({
-    vertexColors: true, transparent: true, opacity: 0.22, depthWrite: false
+    vertexColors: true, transparent: true, opacity: 0.42, depthWrite: false
   }));
   gridGroup.add(line);
 }
@@ -698,9 +718,16 @@ function zoomFactor() {
   return Math.min(8, Math.max(0.35, (Math.max(rs, 0.8) * 4.2) / dist));
 }
 
+function inHawkingRange() {
+  return collapsed() && zoomFactor() >= 1.15;
+}
+
 function stepHawking(dt) {
-  if (!collapsed()) {
+  glow.scale.setScalar(Math.max(rs, 0.2));
+  if (!inHawkingRange()) {
+    quanta.length = 0;
     hawkingGeom.setDrawRange(0, 0);
+    glow.material.opacity = collapsed() ? 0.05 : 0;
     return;
   }
   const T = 1 / (4 * Math.PI * rs);
@@ -760,7 +787,7 @@ function stepHawking(dt) {
   hawkingGeom.setDrawRange(0, n);
   hawkingGeom.attributes.position.needsUpdate = true;
   hawkingGeom.attributes.color.needsUpdate = true;
-  hawkingMat.size = Math.max(0.055, rs * 0.028) * (0.75 + 0.2 * Math.min(zoom, 4));
+  hawkingMat.size = Math.max(0.28, rs * 0.11) * (0.8 + 0.12 * Math.min(zoom, 4));
   glow.material.opacity = Math.min(0.62, 0.04 + 0.07 * zoom);
   glow.scale.setScalar(rs);
 }
@@ -834,8 +861,8 @@ function updateHud() {
     btn.textContent = "Show the curved slice";
     label.textContent = "Painlevé–Gullstrand slice · space is flat, space is falling";
     status = collapsed()
-      ? "Rain frame. This slice of space is exactly flat. Streaks and the white dot fell from rest at infinity; their speed is √(rs/r). The horizon is where that reaches light speed. They cross it. r = 0 is the singularity."
-      : "Rain frame outside the star. Vacuum space is flat here. The stellar interior is a different geometry, so the streaks stop at the surface.";
+      ? "Rain frame. These lines stay straight at every mass. That is exact: this slice of space is flat. Mass only changes the flow v = √(rs/r), so the red region and the horizon grow. The white dot crosses the horizon. r = 0 is the singularity."
+      : "Rain frame outside the star. The lines stay straight. Mass speeds the fall, v = √(rs/r). The interior is a different geometry, so the streaks stop at the surface.";
   } else {
     btn.textContent = "Show the rain frame";
     label.textContent = "Schwarzschild t = const · exact Flamm embedding";
@@ -855,16 +882,18 @@ function updateHud() {
 
   const hawk = document.getElementById("hawking");
   if (!collapsed()) {
-    hawk.textContent = "No horizon, so no Hawking radiation. Raise rs to the stellar surface. Cyan curve: a massive particle. Yellow: light.";
+    hawk.textContent = "No horizon, so no Hawking radiation. Raise rs to the stellar surface, then Ctrl+scroll in. Cyan is a massive particle. Yellow is light.";
   } else {
     const T = 1 / (4 * Math.PI * rs);
     const local = T / Math.sqrt(1 - rs / (rs * 1.02));
     const cross = slice === "pg"
       ? " Ingoing partners cross the horizon."
       : " Ingoing partners freeze on the throat in this time.";
-    hawk.textContent = "Hawking T_H = 1/(8πM) = " + T.toFixed(4)
-      + ". At r = 1.02 rs the local temperature is " + local.toFixed(3)
-      + ". Larger holes are colder." + cross;
+    hawk.textContent = inHawkingRange()
+      ? "Hawking T_H = 1/(8πM) = " + T.toFixed(4)
+        + ". At r = 1.02 rs the local temperature is " + local.toFixed(3)
+        + ". Larger holes are colder." + cross
+      : "Zoom in with Ctrl+scroll to see the Hawking quanta. They are cleared when you zoom back out.";
   }
 
   const parts = [];
