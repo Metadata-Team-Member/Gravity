@@ -1,6 +1,6 @@
 # Gravity
 
-**Gravity is the geometric curvature of spacetime in relation to matter and energy.**
+**Gravity is the geometric curvature imposed on spacetime in relation to the matter and energy in which it resides.**
 
 Interactive 3D simulation of spacetime curvature. Increase the mass/energy of a sphere and watch the grid (spacetime) deform into a deeper well. Push it far enough and the properties change — a black hole forms.
 
