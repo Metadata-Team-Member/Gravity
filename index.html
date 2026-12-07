@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gravity — Spacetime Curvature Simulation</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="container"></div>
+  <div id="ui">
+    <h1>Gravity Simulation</h1>
+    <p class="subtitle">Explore how mass & energy curve spacetime toward a black hole</p>
+    <div class="controls">
+      <button id="addSphere">Add Sphere</button>
+      <button id="decrease">− Mass</button>
+      <button id="increase">+ Mass</button>
+      <label>Mass: <span id="massValue">0</span></label>
+    </div>
+    <div id="status">Flat spacetime — no mass</div>
+    <div class="info">
+      <p>Grid = spacetime. Sphere = mass/energy. Increase mass to deepen the curvature well. High mass → black hole (event horizon).</p>
+    </div>
+  </div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>

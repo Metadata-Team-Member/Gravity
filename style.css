@@ -1,0 +1,87 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: system-ui, -apple-system, sans-serif;
+  background: #0a0a12;
+  color: #e0e0ff;
+  overflow: hidden;
+}
+
+#container {
+  width: 100vw;
+  height: 100vh;
+}
+
+#ui {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  background: rgba(10, 10, 20, 0.75);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(100, 120, 255, 0.3);
+  border-radius: 12px;
+  padding: 16px 20px;
+  max-width: 340px;
+  z-index: 10;
+}
+
+h1 {
+  font-size: 1.4rem;
+  margin-bottom: 4px;
+  color: #aab4ff;
+}
+
+.subtitle {
+  font-size: 0.85rem;
+  opacity: 0.8;
+  margin-bottom: 12px;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+button {
+  background: #1a1a3a;
+  color: #c0c8ff;
+  border: 1px solid #4455aa;
+  padding: 8px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 0.9rem;
+  transition: background 0.2s, transform 0.1s;
+}
+
+button:hover {
+  background: #25255a;
+}
+
+button:active {
+  transform: scale(0.97);
+}
+
+label {
+  font-size: 0.9rem;
+  margin-left: 4px;
+}
+
+#status {
+  font-weight: 600;
+  color: #88aaff;
+  margin: 8px 0;
+  min-height: 1.4em;
+}
+
+.info {
+  font-size: 0.8rem;
+  opacity: 0.7;
+  line-height: 1.4;
+}
