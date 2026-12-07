@@ -10,17 +10,18 @@
   <div id="container"></div>
   <div id="ui">
     <h1>Gravity Simulation</h1>
-    <p class="subtitle">3D spacetime grid · scroll to change mass</p>
+    <p class="subtitle">Schwarzschild spatial slice</p>
     <div class="controls">
       <button id="addSphere">Add Sphere</button>
       <label>Mass: <span id="massValue">0</span></label>
+      <label>r<sub>s</sub>: <span id="rsValue">0</span></label>
     </div>
     <div id="status">Flat spacetime — no mass</div>
     <div class="info">
-      <p>Scroll the mouse wheel to increase/decrease mass. Watch the 3D gridlines bunch up around the object. High mass → transparent black hole.</p>
+      <p>Scroll changes mass. Ctrl+scroll zooms. Lines are a constant-time slice: far away space is flat, and near the horizon they bend and pack onto the throat.</p>
     </div>
   </div>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script src="script.js?v=3"></script>
+  <script src="script.js?v=6"></script>
 </body>
 </html>
