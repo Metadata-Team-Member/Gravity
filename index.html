@@ -10,7 +10,8 @@
   <div id="container"></div>
   <div id="ui">
     <h1>Gravity</h1>
-    <p class="subtitle">Schwarzschild t = const · exact Flamm embedding</p>
+    <p class="subtitle" id="sliceLabel">Schwarzschild t = const · exact Flamm embedding</p>
+    <button id="sliceBtn" type="button">Show the rain frame</button>
     <div class="readouts">
       <span>r<sub>s</sub> <b id="rsValue">0</b></span>
       <span>M <b id="mValue">0</b></span>
@@ -19,9 +20,9 @@
     <div id="status"></div>
     <div id="hawking"></div>
     <div id="defl"></div>
-    <p class="info">Scroll changes r<sub>s</sub>. Ctrl+scroll zooms onto the throat. Drag to look around. Line color is the clock rate. Yellow curves are light rays. Sparks on the horizon are Hawking quanta.</p>
+    <p class="info">Scroll changes r<sub>s</sub>. Ctrl+scroll zooms. Drag looks around. Cyan is a massive orbit. The white dot fell from rest at infinity. Yellow is light. The button changes the slice, not the spacetime.</p>
   </div>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script src="script.js?v=7"></script>
+  <script src="script.js?v=8"></script>
 </body>
 </html>

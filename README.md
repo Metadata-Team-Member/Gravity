@@ -1,25 +1,27 @@
 # Gravity
 
-Exact equatorial embedding of a Schwarzschild constant-time slice, plus the Hawking flux at the horizon.
+Two exact slices of the same Schwarzschild spacetime, plus the equatorial geodesics.
 
 **Live:** https://metadata-team-member.github.io/Gravity/
 
 ## Controls
 
 - Scroll — Schwarzschild radius \(r_s = 2GM/c^2\) (geometric units \(G = c = 1\), so \(M = r_s/2\))
-- Ctrl+scroll or Cmd+scroll — zoom. Close to the throat, the Hawking quanta are visible
+- Ctrl+scroll or Cmd+scroll — zoom
 - Drag — orbit the camera
+- Button — switch slice
 
-## What is exact
+## The two slices
 
-- Spatial geometry is Flamm’s paraboloid \(z(r) = 2\sqrt{r_s(r-r_s)}\) outside a horizon, and the constant-density stellar interior matched to it when \(r_s\) is below the stellar radius.
-- Clock color and hand speed use the lapse: \(\sqrt{1-r_s/r}\) outside, and the interior redshift \((3/2)\sqrt{1-r_s/R} - (1/2)\sqrt{1 - r_s r^2/R^3}\).
-- Light rays are integrated from \(d^2u/d\phi^2 + u = (3/2) r_s u^2\). The panel compares one ray with the weak-field deflection \(4GM/c^2b\).
-- Photon sphere at \(1.5 r_s\), innermost stable circular orbit at \(3 r_s\).
-- A horizon exists only once \(r_s\) reaches the star. Above the Buchdahl limit \(r_s = (8/9) R\) a static constant-density star cannot exist.
+**Curved slice.** Schwarzschild \(t = \mathrm{const}\). The surface is Flamm’s isometric embedding of the equatorial geometry, \(z(r) = 2\sqrt{r_s(r - r_s)}\), matched to a constant-density stellar interior when there is no horizon. The height is not a direction in space. A radial fall from rest freezes at the horizon in this time coordinate.
 
-## What is a depiction
+**Rain frame.** Painlevé–Gullstrand. Every spatial slice is exactly Euclidean. The same fall has coordinate speed \(v = -\sqrt{r_s/r}\) and crosses the horizon. The horizon is where that speed reaches light. The singularity is at \(r = 0\), not on the horizon. Grid color is \(v/c\).
 
-Hawking quanta are drawn where the outgoing modes originate, just outside the horizon. Outgoing sparks climb and redshift; their partners fall toward the throat and freeze in Schwarzschild time. Spawn rate follows \(T_H = \hbar c^3 / (8\pi G M k_B) \propto 1/M\). The pairs are a picture of that flux, not a literal animation of the Bogoliubov calculation. Back-reaction is not included.
+## What is integrated
 
-This is one slice. Other slices (Painlevé–Gullstrand) have flat space and the same spacetime. Spin (Kerr) is not in this view.
+- Null geodesics from \(d^2u/d\phi^2 + u = (3/2) r_s u^2\). One ray is compared with \(4GM/(c^2 b)\).
+- A bound timelike orbit. Periapsis and apoapsis fix \(E\) and \(L\). The panel gives the integrated perihelion advance and the weak-field value \(6\pi GM/(c^2 a(1-e^2))\). Close to the hole the weak-field number is not the geodesic.
+- Photon sphere \(1.5 r_s\), innermost stable circular orbit \(3 r_s\).
+- Hawking quanta just outside the horizon, rate \(\propto 1/M\). In the rain frame the ingoing partner crosses. This is a picture of the flux, not a Bogoliubov calculation, and it does not curve the grid.
+
+Clocks use the static lapse. There are no static observers inside the horizon.

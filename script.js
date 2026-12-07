@@ -1,11 +1,13 @@
-// Schwarzschild slice in geometric units: G = c = 1, rs = 2M.
-// The surface is Flamm's isometric embedding of the equatorial geometry,
-// matched to a constant-density stellar interior when there is no horizon.
+// Geometric units: G = c = 1, rs = 2M.
+// Two slices of the same Schwarzschild spacetime:
+//   flamm — t = const, equatorial geometry embedded by Flamm's paraboloid
+//   pg    — Painlevé–Gullstrand, spatial slices exactly flat, radial rain v = -sqrt(rs/r)
 
 const R_STAR = 3.2;
 const R_MAX = 15;
 const RS_MIN = 0.35;
 const RS_MAX = 8;
+const RAIN_N = 80;
 
 let rs = 0.9;
 let dist = 26;
@@ -14,9 +16,11 @@ let elev = 0.42;
 let dragging = false;
 let lastX = 0;
 let lastY = 0;
-let simTime = 0;
+let slice = "flamm";
 let weakDeflection = null;
 let weakExpected = null;
+let orbitAdvance = null;
+let orbitWeak = null;
 
 let scene, camera, renderer;
 let gridGroup, rayGroup, markerGroup, clockGroup;
@@ -25,8 +29,15 @@ let hawkingGeom, hawkingMat, hawkingPoints;
 const quanta = [];
 const MAX_Q = 500;
 let rayDots = [];
-let rayPaths = [];
 let builtRs = -1;
+let builtSlice = "";
+
+let plungeMesh;
+let plungeR = 6;
+let plungeHold = 0;
+const plungePhi = 2.35;
+let rain = [];
+let rainGeom, rainPoints;
 
 function collapsed() { return rs >= R_STAR; }
 
@@ -36,6 +47,7 @@ function zInterior(r, massRs, R) {
 }
 
 function zAt(r) {
+  if (slice === "pg") return 0;
   if (collapsed()) {
     if (r <= rs) return 0;
     return 2 * Math.sqrt(rs * (r - rs));
@@ -46,28 +58,38 @@ function zAt(r) {
 }
 
 function lapseAt(r) {
-  if (collapsed()) {
-    if (r <= rs * 1.0000001) return 0;
-    return Math.sqrt(Math.max(0, 1 - rs / r));
-  }
-  if (r <= R_STAR) {
-    const v = 1.5 * Math.sqrt(1 - rs / R_STAR)
+  if (r <= rs * 1.0000001 && collapsed()) return 0;
+  if (!collapsed() && r <= R_STAR) {
+    const v = 1.5 * Math.sqrt(Math.max(0, 1 - rs / R_STAR))
       - 0.5 * Math.sqrt(Math.max(0, 1 - (rs * r * r) / (R_STAR * R_STAR * R_STAR)));
     return Math.max(0, v);
   }
+  if (r <= rs) return 0;
   return Math.sqrt(Math.max(0, 1 - rs / r));
 }
 
 function embed(r, phi) {
-  const z = zAt(r);
-  return new THREE.Vector3(r * Math.cos(phi), z, r * Math.sin(phi));
+  return new THREE.Vector3(r * Math.cos(phi), zAt(r), r * Math.sin(phi));
+}
+
+function embedRain(r, theta, phi) {
+  const s = Math.sin(theta);
+  return new THREE.Vector3(r * s * Math.cos(phi), r * Math.cos(theta), r * s * Math.sin(phi));
+}
+
+function flowColor(r) {
+  const v = Math.sqrt(rs / Math.max(r, 1e-4));
+  if (v < 1) {
+    return [0.45 + 0.55 * v, 0.72 - 0.2 * v, 0.98 - 0.75 * v];
+  }
+  const k = Math.min(1, v - 1);
+  return [0.95, 0.18 * (1 - k), 0.1 * (1 - k)];
 }
 
 function lineColor(r) {
+  if (slice === "pg") return flowColor(r);
   const a = lapseAt(r);
-  if (!collapsed() && r <= R_STAR) {
-    return [0.96, 0.48 + 0.25 * a, 0.22];
-  }
+  if (!collapsed() && r <= R_STAR) return [0.96, 0.48 + 0.25 * a, 0.22];
   const slow = 1 - a;
   return [0.45 + 0.5 * slow, 0.62 + 0.15 * a, 0.98 - 0.35 * slow];
 }
@@ -75,9 +97,7 @@ function lineColor(r) {
 function init() {
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x05060c);
-
   camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.02, 400);
-
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -89,24 +109,24 @@ function init() {
   clockGroup = new THREE.Group();
   scene.add(gridGroup, rayGroup, markerGroup, clockGroup);
 
-  const glowGeo = new THREE.RingGeometry(1.0, 1.22, 96);
-  glow = new THREE.Mesh(glowGeo, new THREE.MeshBasicMaterial({
-    color: 0xff7722,
-    transparent: true,
-    opacity: 0,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending
-  }));
+  glow = new THREE.Mesh(
+    new THREE.RingGeometry(1.0, 1.22, 96),
+    new THREE.MeshBasicMaterial({
+      color: 0xff7722,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    })
+  );
   glow.rotation.x = -Math.PI / 2;
   glow.renderOrder = 2;
   scene.add(glow);
 
   hawkingGeom = new THREE.BufferGeometry();
-  const positions = new Float32Array(MAX_Q * 3);
-  const colors = new Float32Array(MAX_Q * 3);
-  hawkingGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  hawkingGeom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  hawkingGeom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(MAX_Q * 3), 3));
+  hawkingGeom.setAttribute("color", new THREE.BufferAttribute(new Float32Array(MAX_Q * 3), 3));
   hawkingGeom.setDrawRange(0, 0);
   hawkingMat = new THREE.PointsMaterial({
     size: 0.09,
@@ -121,13 +141,39 @@ function init() {
   hawkingPoints.renderOrder = 4;
   scene.add(hawkingPoints);
 
+  plungeMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.16, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xffffff })
+  );
+  plungeMesh.renderOrder = 5;
+  scene.add(plungeMesh);
+
+  for (let i = 0; i < RAIN_N; i++) rain.push(spawnRain());
+  rainGeom = new THREE.BufferGeometry();
+  rainGeom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(RAIN_N * 3), 3));
+  rainGeom.setAttribute("color", new THREE.BufferAttribute(new Float32Array(RAIN_N * 3), 3));
+  rainPoints = new THREE.Points(rainGeom, new THREE.PointsMaterial({
+    size: 0.075,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+    sizeAttenuation: true
+  }));
+  rainPoints.renderOrder = 4;
+  rainPoints.visible = false;
+  scene.add(rainPoints);
+
   makeClocks();
+  document.getElementById("sliceBtn").addEventListener("click", () => {
+    slice = slice === "flamm" ? "pg" : "flamm";
+    rebuild(true);
+  });
   window.addEventListener("wheel", onWheel, { passive: false });
   window.addEventListener("pointerdown", onDown);
   window.addEventListener("pointerup", onUp);
   window.addEventListener("pointermove", onMove);
   window.addEventListener("resize", onResize);
-
   rebuild(true);
   requestAnimationFrame(animate);
 }
@@ -172,18 +218,30 @@ function addSolidLoop(group, radius, y, color, opacity) {
     pts.push(new THREE.Vector3(radius * Math.cos(phi), y, radius * Math.sin(phi)));
   }
   const geom = new THREE.BufferGeometry().setFromPoints(pts);
-  const line = new THREE.Line(geom, new THREE.LineBasicMaterial({
-    color,
-    transparent: true,
-    opacity,
-    depthWrite: false
-  }));
-  line.renderOrder = 2;
-  group.add(line);
+  group.add(new THREE.Line(geom, new THREE.LineBasicMaterial({
+    color, transparent: true, opacity, depthWrite: false
+  })));
+}
+
+function addWireSphere(radius, color, opacity) {
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(radius, 28, 18),
+    new THREE.MeshBasicMaterial({
+      color, wireframe: true, transparent: true, opacity, depthWrite: false
+    })
+  );
+  mesh.renderOrder = 2;
+  markerGroup.add(mesh);
 }
 
 function radialSamples() {
   const radii = [];
+  if (slice === "pg") {
+    const r0 = collapsed() ? Math.max(0.2 * rs, 0.12) : R_STAR;
+    const n = 16;
+    for (let i = 0; i <= n; i++) radii.push(r0 + (R_MAX - r0) * (i / n));
+    return radii;
+  }
   if (collapsed()) {
     radii.push(rs);
     const n = 64;
@@ -191,31 +249,66 @@ function radialSamples() {
       const t = i / n;
       radii.push(rs + (R_MAX - rs) * Math.pow(t, 1.65));
     }
-  } else {
-    const nIn = 28;
-    const nOut = 42;
-    for (let i = 0; i <= nIn; i++) radii.push((R_STAR * i) / nIn);
-    for (let i = 1; i <= nOut; i++) {
-      const t = i / nOut;
-      radii.push(R_STAR + (R_MAX - R_STAR) * Math.pow(t, 1.3));
-    }
+    return radii;
+  }
+  const nIn = 28;
+  const nOut = 42;
+  for (let i = 0; i <= nIn; i++) radii.push((R_STAR * i) / nIn);
+  for (let i = 1; i <= nOut; i++) {
+    const t = i / nOut;
+    radii.push(R_STAR + (R_MAX - R_STAR) * Math.pow(t, 1.3));
   }
   return radii;
 }
 
 function ringRadii(samples) {
-  const want = collapsed() ? 14 : 12;
+  const want = slice === "pg" ? 10 : (collapsed() ? 14 : 12);
   const rings = [];
   const step = Math.max(1, Math.floor(samples.length / want));
   for (let i = 0; i < samples.length; i += step) rings.push(samples[i]);
-  if (!collapsed()) rings.push(R_STAR);
+  if (slice !== "pg" && !collapsed()) rings.push(R_STAR);
   rings.push(samples[samples.length - 1]);
   return Array.from(new Set(rings.map((r) => Math.round(r * 1000) / 1000)));
 }
 
+function addLattice() {
+  const step = 2.7;
+  const rmin = collapsed() ? Math.max(0.22 * rs, 0.12) : R_STAR;
+  const coords = [];
+  for (let v = -R_MAX; v <= R_MAX + 1e-6; v += step) coords.push(v);
+  const positions = [];
+  const colors = [];
+  const n = coords.length;
+  function pushSeg(ax, ay, az, bx, by, bz) {
+    const rm = Math.hypot((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+    if (rm > R_MAX || rm < rmin) return;
+    const ca = flowColor(Math.max(Math.hypot(ax, ay, az), 1e-3));
+    const cb = flowColor(Math.max(Math.hypot(bx, by, bz), 1e-3));
+    positions.push(ax, ay, az, bx, by, bz);
+    colors.push(ca[0], ca[1], ca[2], cb[0], cb[1], cb[2]);
+  }
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      for (let k = 0; k < n - 1; k++) {
+        pushSeg(coords[k], coords[i], coords[j], coords[k + 1], coords[i], coords[j]);
+        pushSeg(coords[i], coords[k], coords[j], coords[i], coords[k + 1], coords[j]);
+        pushSeg(coords[i], coords[j], coords[k], coords[i], coords[j], coords[k + 1]);
+      }
+    }
+  }
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  const line = new THREE.LineSegments(geom, new THREE.LineBasicMaterial({
+    vertexColors: true, transparent: true, opacity: 0.22, depthWrite: false
+  }));
+  gridGroup.add(line);
+}
+
 function rebuild(force) {
-  if (!force && Math.abs(builtRs - rs) < 1e-6) return;
+  if (!force && Math.abs(builtRs - rs) < 1e-6 && builtSlice === slice) return;
   builtRs = rs;
+  builtSlice = slice;
   clearGroup(gridGroup);
   clearGroup(markerGroup);
   clearGroup(rayGroup);
@@ -225,15 +318,15 @@ function rebuild(force) {
     d.mesh.material.dispose();
   });
   rayDots = [];
-  rayPaths = [];
   quanta.length = 0;
+  resetPlunge();
 
   const radii = radialSamples();
-  const meridians = 36;
+  const opacity = slice === "pg" ? 0.32 : 0.42;
+  const meridians = slice === "pg" ? 24 : 36;
   for (let m = 0; m < meridians; m++) {
     const phi = (m / meridians) * Math.PI * 2;
-    const samples = radii.map((r) => ({ p: embed(r, phi), c: lineColor(r) }));
-    addColoredLine(gridGroup, samples, 0.42);
+    addColoredLine(gridGroup, radii.map((r) => ({ p: embed(r, phi), c: lineColor(r) })), opacity);
   }
   ringRadii(radii).forEach((r) => {
     const y = zAt(r);
@@ -246,14 +339,17 @@ function rebuild(force) {
         c: lineColor(r)
       });
     }
-    addColoredLine(gridGroup, samples, 0.34);
+    addColoredLine(gridGroup, samples, slice === "pg" ? 0.28 : 0.34);
   });
+
+  if (slice === "pg") addLattice();
 
   const photon = 1.5 * rs;
   const isco = 3 * rs;
   const vacuumInner = collapsed() ? rs : R_STAR;
   if (photon > vacuumInner && photon < R_MAX) {
     addSolidLoop(markerGroup, photon, zAt(photon), 0xffb03a, 0.95);
+    if (slice === "pg") addWireSphere(photon, 0xffb03a, 0.28);
   }
   if (isco > vacuumInner && isco < R_MAX) {
     addSolidLoop(markerGroup, isco, zAt(isco), 0x5ddeaf, 0.9);
@@ -263,6 +359,17 @@ function rebuild(force) {
     glow.scale.setScalar(rs);
     glow.position.y = 0.02;
     glow.visible = true;
+    if (slice === "pg") {
+      const dark = new THREE.Mesh(
+        new THREE.SphereGeometry(rs, 40, 28),
+        new THREE.MeshBasicMaterial({
+          color: 0x04040a, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide
+        })
+      );
+      dark.renderOrder = 2;
+      markerGroup.add(dark);
+      addWireSphere(rs, 0xff4422, 0.55);
+    }
   } else {
     addSolidLoop(markerGroup, R_STAR, zAt(R_STAR), 0xffe2b0, 0.95);
     glow.visible = false;
@@ -272,16 +379,12 @@ function rebuild(force) {
   placeClocks();
 }
 
-function rk4(u, w, dphi) {
+function rk4Null(u, w, dphi) {
   const acc = (uu) => 1.5 * rs * uu * uu - uu;
-  const k1u = w;
-  const k1w = acc(u);
-  const k2u = w + 0.5 * dphi * k1w;
-  const k2w = acc(u + 0.5 * dphi * k1u);
-  const k3u = w + 0.5 * dphi * k2w;
-  const k3w = acc(u + 0.5 * dphi * k2u);
-  const k4u = w + dphi * k3w;
-  const k4w = acc(u + dphi * k3u);
+  const k1u = w, k1w = acc(u);
+  const k2u = w + 0.5 * dphi * k1w, k2w = acc(u + 0.5 * dphi * k1u);
+  const k3u = w + 0.5 * dphi * k2w, k3w = acc(u + 0.5 * dphi * k2u);
+  const k4u = w + dphi * k3w, k4w = acc(u + dphi * k3u);
   return [
     u + (dphi * (k1u + 2 * k2u + 2 * k3u + k4u)) / 6,
     w + (dphi * (k1w + 2 * k2w + 2 * k3w + k4w)) / 6
@@ -297,37 +400,29 @@ function heading(r, phi, w) {
 
 function traceScatter(rp, measure) {
   const dphi = 0.004;
-  let u = 1 / rp;
-  let w = 0;
-  let phi = 0;
-  const half = [{ r: rp, phi: 0, w: 0 }];
+  let u = 1 / rp, w = 0, phi = 0;
+  const half = [{ r: rp, phi: 0 }];
   let far = null;
   for (let i = 0; i < 12000; i++) {
-    const next = rk4(u, w, dphi);
+    const next = rk4Null(u, w, dphi);
     u = next[0];
     w = next[1];
     phi += dphi;
     if (!(u > 0)) break;
     const r = 1 / u;
-    if (measure && r > 6000) {
-      far = { r, phi, w };
-      break;
-    }
+    if (measure && r > 6000) { far = { r, phi, w }; break; }
     if (r > R_MAX * 1.02) {
       if (!far) far = { r, phi, w };
       if (!measure) break;
     }
-    if (!measure && r <= R_MAX * 1.02) half.push({ r, phi, w });
+    if (!measure && r <= R_MAX * 1.02) half.push({ r, phi });
     if (!collapsed() && r < R_STAR * 0.98 && i > 2) break;
     if (collapsed() && r < rs * 1.02) break;
   }
   const drawn = [];
-  for (let i = half.length - 1; i >= 1; i--) {
-    drawn.push({ r: half[i].r, phi: -half[i].phi });
-  }
-  drawn.push(...half.map((p) => ({ r: p.r, phi: p.phi })));
-  let defl = null;
-  if (far) defl = 2 * (heading(far.r, far.phi, far.w) - Math.PI / 2);
+  for (let i = half.length - 1; i >= 1; i--) drawn.push({ r: half[i].r, phi: -half[i].phi });
+  drawn.push(...half);
+  const defl = far ? 2 * (heading(far.r, far.phi, far.w) - Math.PI / 2) : null;
   return { drawn, defl, b: rp / Math.sqrt(1 - rs / rp) };
 }
 
@@ -336,18 +431,16 @@ function traceCapture(b) {
   const under = 1 / (b * b) - u * u * (1 - rs * u);
   if (under <= 0) return [];
   let w = Math.sqrt(under);
-  let phi = 0;
+  let phi = 0, t = 0;
   const pts = [];
-  let t = 0;
   const dphi = 0.007;
   for (let i = 0; i < 8000; i++) {
     const r = 1 / u;
     pts.push({ r, phi, t });
     if (r < rs * 1.025) break;
     const alpha = Math.max(1e-4, 1 - rs / r);
-    const dt = (r * r) / (b * alpha) * dphi;
-    t += dt;
-    const next = rk4(u, w, dphi);
+    t += (r * r) / (b * alpha) * dphi;
+    const next = rk4Null(u, w, dphi);
     u = next[0];
     w = next[1];
     phi += dphi;
@@ -356,30 +449,73 @@ function traceCapture(b) {
   return pts;
 }
 
+function chooseOrbit() {
+  const isco = 3 * rs;
+  const inner = collapsed() ? isco * 1.06 : Math.max(isco * 1.06, R_STAR * 1.15);
+  const outerMax = R_MAX * 0.92;
+  if (!(inner < outerMax * 0.9)) return null;
+  const rp = inner;
+  const ra = Math.min(outerMax, Math.max(rp * 1.45, rp + 1.2));
+  if (!(ra > rp * 1.12)) return null;
+  return { rp, ra };
+}
+
+function traceTimelike(rp, ra) {
+  const fp = 1 - rs / rp;
+  const fa = 1 - rs / ra;
+  const denom = fp / (rp * rp) - fa / (ra * ra);
+  const L2 = (fa - fp) / denom;
+  if (!(L2 > 0) || !isFinite(L2)) return null;
+  const M = rs / 2;
+  const acc = (uu) => M / L2 + 3 * M * uu * uu - uu;
+  const dphi = 0.006;
+  let u = 1 / rp, w = 0, phi = 0, lastW = 0;
+  const pts = [{ r: rp, phi: 0 }];
+  let advance = null;
+  for (let i = 0; i < 30000; i++) {
+    const k1u = w, k1w = acc(u);
+    const k2u = w + 0.5 * dphi * k1w, k2w = acc(u + 0.5 * dphi * k1u);
+    const k3u = w + 0.5 * dphi * k2w, k3w = acc(u + 0.5 * dphi * k2u);
+    const k4u = w + dphi * k3w, k4w = acc(u + dphi * k3u);
+    u += (dphi * (k1u + 2 * k2u + 2 * k3u + k4u)) / 6;
+    w += (dphi * (k1w + 2 * k2w + 2 * k3w + k4w)) / 6;
+    phi += dphi;
+    if (!(u > 0)) break;
+    const r = 1 / u;
+    if (r < (collapsed() ? rs * 1.02 : R_STAR * 0.98)) break;
+    if (r <= R_MAX * 1.02) pts.push({ r, phi });
+    if (lastW > 0 && w <= 0 && phi > 0.5 && advance == null) advance = phi - 2 * Math.PI;
+    lastW = w;
+    if (advance != null && phi > (advance + 2 * Math.PI) * 2.15) break;
+    if (phi > 42) break;
+  }
+  const a = (rp + ra) / 2;
+  const e = (ra - rp) / (ra + rp);
+  const weak = (3 * Math.PI * rs) / (a * (1 - e * e));
+  return { pts, advance, weak };
+}
+
 function pushRay(points, color, timed) {
-  if (points.length < 2) return;
+  if (!points || points.length < 2) return;
   const geom = new THREE.BufferGeometry().setFromPoints(points.map((p) => embed(p.r, p.phi)));
   const line = new THREE.Line(geom, new THREE.LineBasicMaterial({
-    color,
-    transparent: true,
-    opacity: 0.92,
-    depthWrite: false
+    color, transparent: true, opacity: 0.92, depthWrite: false
   }));
   line.renderOrder = 3;
   rayGroup.add(line);
-
   const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.09, 12, 10),
+    new THREE.SphereGeometry(timed ? 0.1 : 0.08, 12, 10),
     new THREE.MeshBasicMaterial({ color })
   );
   scene.add(mesh);
-  const path = { pts: points, t: 0, mesh, timed: !!timed, color };
-  rayDots.push(path);
+  rayDots.push({ pts: points, t: 0, mesh, timed: !!timed });
 }
 
 function buildRays() {
   weakDeflection = null;
   weakExpected = null;
+  orbitAdvance = null;
+  orbitWeak = null;
   const rpWeak = Math.min(R_MAX * 0.72, Math.max(collapsed() ? rs * 6 : R_STAR * 2.5, rs * 5));
   if (rpWeak > 1.5 * rs + 0.2 && rpWeak < R_MAX) {
     const traced = traceScatter(rpWeak, false);
@@ -392,12 +528,20 @@ function buildRays() {
   }
   const rpStrong = Math.max(collapsed() ? rs * 2.15 : R_STAR * 1.08, 1.5 * rs + 0.15);
   if (rpStrong > 1.5 * rs && rpStrong < rpWeak * 0.85) {
-    const strong = traceScatter(rpStrong, false);
-    pushRay(strong.drawn, 0xff9a2a, false);
+    pushRay(traceScatter(rpStrong, false).drawn, 0xff9a2a, false);
   }
-  if (collapsed()) {
-    const cap = traceCapture(2.15 * rs);
-    pushRay(cap, 0xff5544, true);
+  if (collapsed()) pushRay(traceCapture(2.15 * rs), 0xff5544, true);
+
+  const orb = chooseOrbit();
+  if (orb) {
+    const traced = traceTimelike(orb.rp, orb.ra);
+    if (traced && traced.pts.length > 8) {
+      pushRay(traced.pts, 0x7ee0ff, false);
+      if (traced.advance != null && isFinite(traced.advance)) {
+        orbitAdvance = traced.advance;
+        orbitWeak = traced.weak;
+      }
+    }
   }
 }
 
@@ -421,28 +565,20 @@ function makeClocks() {
     pivot.add(hand);
     g.add(face, rim, pivot);
     g.userData.pivot = pivot;
-    g.userData.r = R_MAX * 0.5;
     clockGroup.add(g);
   }
 }
 
 function placeClocks() {
-  const inner = collapsed() ? rs * 1.4 : R_STAR * 1.25;
-  const mid = collapsed() ? Math.min(R_MAX * 0.55, Math.max(iscoSafe(), rs * 4)) : R_MAX * 0.5;
-  const outer = R_MAX * 0.82;
-  const radii = [inner, mid, outer];
+  const inner = collapsed() ? rs * 1.45 : R_STAR * 1.25;
+  const mid = collapsed() ? Math.min(R_MAX * 0.55, Math.max(3 * rs, rs * 4)) : R_MAX * 0.5;
+  const radii = [inner, mid, R_MAX * 0.82];
   clockGroup.children.forEach((g, i) => {
     const r = Math.min(R_MAX * 0.9, Math.max(radii[i], collapsed() ? rs * 1.2 : R_STAR * 1.05));
     g.userData.r = r;
-    const p = embed(r, 0.55 + i * 0.15);
-    g.position.copy(p);
-    const s = 0.16 + 0.01 * r;
-    g.scale.setScalar(s);
+    g.position.copy(embed(r, 0.55 + i * 0.15));
+    g.scale.setScalar(0.16 + 0.01 * r);
   });
-}
-
-function iscoSafe() {
-  return 3 * rs;
 }
 
 function stepClocks(dt) {
@@ -459,13 +595,11 @@ function stepDots(dt) {
     const pts = path.pts;
     if (pts.length < 2) return;
     if (!path.timed) {
-      path.t = (path.t + dt * 0.15) % 1;
+      path.t = (path.t + dt * 0.07) % 1;
       const f = path.t * (pts.length - 1);
-      const i = Math.floor(f);
+      const i = Math.min(pts.length - 2, Math.floor(f));
       const u = f - i;
-      const a = embed(pts[i].r, pts[i].phi);
-      const b = embed(pts[Math.min(i + 1, pts.length - 1)].r, pts[Math.min(i + 1, pts.length - 1)].phi);
-      path.mesh.position.lerpVectors(a, b, u);
+      path.mesh.position.lerpVectors(embed(pts[i].r, pts[i].phi), embed(pts[i + 1].r, pts[i + 1].phi), u);
       return;
     }
     const tEnd = pts[pts.length - 1].t || 1;
@@ -476,10 +610,88 @@ function stepDots(dt) {
     const t0 = pts[i].t;
     const t1 = pts[i + 1].t || t0 + 1e-6;
     const u = Math.min(1, Math.max(0, (path.t - t0) / (t1 - t0)));
-    const a = embed(pts[i].r, pts[i].phi);
-    const b = embed(pts[i + 1].r, pts[i + 1].phi);
-    path.mesh.position.lerpVectors(a, b, u);
+    path.mesh.position.lerpVectors(embed(pts[i].r, pts[i].phi), embed(pts[i + 1].r, pts[i + 1].phi), u);
   });
+}
+
+function resetPlunge() {
+  plungeR = collapsed()
+    ? Math.min(R_MAX * 0.78, Math.max(rs * 4.2, rs * 1.8))
+    : Math.min(R_MAX * 0.72, R_STAR * 2.5);
+  plungeHold = 0;
+}
+
+function stepPlunge(dt) {
+  const visual = Math.max(rs, 0.4) * 2.2;
+  const rSafe = Math.max(plungeR, 1e-3);
+  if (slice === "pg") {
+    plungeR += -Math.sqrt(rs / rSafe) * visual * dt;
+    const stop = collapsed() ? Math.max(0.12 * rs, 0.06) : R_STAR;
+    if (plungeR <= stop) {
+      plungeHold += dt;
+      plungeR = stop;
+      if (plungeHold > 1.3) resetPlunge();
+    }
+  } else if (!collapsed()) {
+    const alpha = Math.max(0, 1 - rs / rSafe);
+    plungeR += -alpha * Math.sqrt(rs / rSafe) * visual * dt;
+    if (plungeR <= R_STAR) {
+      plungeR = R_STAR;
+      plungeHold += dt;
+      if (plungeHold > 1.6) resetPlunge();
+    }
+  } else {
+    const alpha = Math.max(0, 1 - rs / rSafe);
+    plungeR += -alpha * Math.sqrt(rs / Math.max(rSafe, rs)) * visual * dt;
+    if (plungeR < rs * 1.03) {
+      plungeR = rs * 1.02;
+      plungeHold += dt;
+      if (plungeHold > 2.4) resetPlunge();
+    }
+  }
+  plungeMesh.position.copy(embed(Math.max(plungeR, 0.05), plungePhi));
+}
+
+function spawnRain() {
+  const r0 = collapsed() ? Math.max(rs * 1.15, 0.4) : R_STAR * 1.15;
+  const r = r0 + Math.random() * Math.max(0.4, R_MAX * 0.9 - r0);
+  return {
+    r,
+    theta: Math.acos(2 * Math.random() - 1),
+    phi: Math.random() * Math.PI * 2
+  };
+}
+
+function stepRain(dt) {
+  if (slice !== "pg") {
+    rainPoints.visible = false;
+    return;
+  }
+  rainPoints.visible = true;
+  const pos = rainGeom.attributes.position.array;
+  const col = rainGeom.attributes.color.array;
+  const visual = Math.max(rs, 0.4) * 2.2;
+  const stop = collapsed() ? Math.max(0.16 * rs, 0.08) : R_STAR;
+  for (let i = 0; i < rain.length; i++) {
+    const q = rain[i];
+    q.r += -Math.sqrt(rs / Math.max(q.r, 1e-3)) * visual * dt;
+    if (q.r <= stop) {
+      const born = spawnRain();
+      q.theta = born.theta;
+      q.phi = born.phi;
+      q.r = R_MAX * (0.62 + 0.3 * Math.random());
+    }
+    const p = embedRain(q.r, q.theta, q.phi);
+    pos[i * 3] = p.x;
+    pos[i * 3 + 1] = p.y;
+    pos[i * 3 + 2] = p.z;
+    const c = flowColor(q.r);
+    col[i * 3] = c[0];
+    col[i * 3 + 1] = c[1];
+    col[i * 3 + 2] = c[2];
+  }
+  rainGeom.attributes.position.needsUpdate = true;
+  rainGeom.attributes.color.needsUpdate = true;
 }
 
 function zoomFactor() {
@@ -487,41 +699,54 @@ function zoomFactor() {
 }
 
 function stepHawking(dt) {
-  if (!collapsed()) return;
+  if (!collapsed()) {
+    hawkingGeom.setDrawRange(0, 0);
+    return;
+  }
   const T = 1 / (4 * Math.PI * rs);
   const zoom = zoomFactor();
-  const rate = (0.2 + 22 * T) * (0.35 + zoom);
-  let spawn = rate * dt;
+  let spawn = (0.2 + 22 * T) * (0.35 + zoom) * dt;
   while (spawn > 0) {
     if (spawn < 1 && Math.random() > spawn) break;
     const phi = Math.random() * Math.PI * 2;
+    const theta = slice === "pg" ? Math.acos(2 * Math.random() - 1) : Math.PI / 2;
     const r0 = rs * (1.012 + Math.random() * 0.035);
-    quanta.push({ r: r0, phi, dir: 1, age: 0 });
-    quanta.push({ r: r0, phi: phi + 0.04, dir: -1, age: 0 });
+    quanta.push({ r: r0, phi, theta, dir: 1, age: 0 });
+    quanta.push({ r: r0, phi: phi + 0.04, theta, dir: -1, age: 0 });
     spawn -= 1;
     if (quanta.length > MAX_Q) quanta.splice(0, quanta.length - MAX_Q);
   }
   const speed = 0.62 * Math.max(rs, 0.6);
   for (let i = quanta.length - 1; i >= 0; i--) {
     const q = quanta[i];
-    const alpha = Math.max(1e-5, 1 - rs / q.r);
-    q.r += q.dir * alpha * speed * dt;
+    let vr;
+    if (slice === "pg") {
+      const v = Math.sqrt(rs / Math.max(q.r, 1e-4));
+      vr = q.dir > 0 ? (1 - v) : (-1 - v);
+    } else {
+      vr = q.dir * Math.max(1e-5, 1 - rs / Math.max(q.r, rs));
+    }
+    q.r += vr * speed * dt;
     q.age += dt;
-    if (q.dir > 0 && (q.r > R_MAX * 0.92 || q.age > 18)) quanta.splice(i, 1);
-    else if (q.dir < 0 && (q.r <= rs * 1.004 || q.age > 8)) quanta.splice(i, 1);
-    else if (q.r <= rs * 1.001) quanta.splice(i, 1);
+    const insideKill = slice === "pg" ? q.r < rs * 0.2 : q.r <= rs * 1.004;
+    if (q.dir > 0 && (q.r > R_MAX * 0.92 || q.age > 18 || (slice === "pg" && q.r < rs * 0.85 && vr < 0 && q.age > 0.4))) {
+      quanta.splice(i, 1);
+    } else if (q.dir < 0 && (insideKill || q.age > 8)) quanta.splice(i, 1);
   }
   const pos = hawkingGeom.attributes.position.array;
   const col = hawkingGeom.attributes.color.array;
   const n = quanta.length;
   for (let i = 0; i < n; i++) {
     const q = quanta[i];
-    const p = embed(Math.max(q.r, rs), q.phi);
+    const p = slice === "pg" ? embedRain(Math.max(q.r, 0.05), q.theta, q.phi) : embed(Math.max(q.r, rs), q.phi);
     pos[i * 3] = p.x;
-    pos[i * 3 + 1] = p.y + 0.03;
+    pos[i * 3 + 1] = p.y + (slice === "pg" ? 0 : 0.03);
     pos[i * 3 + 2] = p.z;
-    const local = 1 / Math.sqrt(Math.max(1e-3, 1 - rs / Math.max(q.r, rs * 1.001)));
-    const hot = Math.min(1, Math.max(0, (local - 1) / 7));
+    let hot = 0.15;
+    if (q.r > rs * 1.002) {
+      const local = 1 / Math.sqrt(1 - rs / q.r);
+      hot = Math.min(1, Math.max(0, (local - 1) / 7));
+    }
     if (q.dir > 0) {
       col[i * 3] = 1;
       col[i * 3 + 1] = 0.35 + 0.6 * hot;
@@ -535,7 +760,6 @@ function stepHawking(dt) {
   hawkingGeom.setDrawRange(0, n);
   hawkingGeom.attributes.position.needsUpdate = true;
   hawkingGeom.attributes.color.needsUpdate = true;
-  hawkingGeom.computeBoundingSphere();
   hawkingMat.size = Math.max(0.055, rs * 0.028) * (0.75 + 0.2 * Math.min(zoom, 4));
   glow.material.opacity = Math.min(0.62, 0.04 + 0.07 * zoom);
   glow.scale.setScalar(rs);
@@ -559,6 +783,10 @@ function updateCamera() {
 }
 
 function onWheel(e) {
+  if (e.target.closest && e.target.closest("#ui")) {
+    if (e.ctrlKey || e.metaKey) e.preventDefault();
+    return;
+  }
   e.preventDefault();
   if (e.ctrlKey || e.metaKey) {
     dist *= Math.exp(Math.sign(e.deltaY) * 0.12);
@@ -596,54 +824,73 @@ function onResize() {
 }
 
 function updateHud() {
-  const M = rs / 2;
   document.getElementById("rsValue").textContent = rs.toFixed(2);
-  document.getElementById("mValue").textContent = M.toFixed(2);
+  document.getElementById("mValue").textContent = (rs / 2).toFixed(2);
   const buch = (8 / 9) * R_STAR;
+  const btn = document.getElementById("sliceBtn");
+  const label = document.getElementById("sliceLabel");
   let status;
-  if (collapsed()) {
-    status = "Black hole. Horizon is the throat at r = rs. Vacuum outside. Hawking flux is on.";
-  } else if (rs >= buch) {
-    status = "Past the Buchdahl limit rs = (8/9)R. A static constant-density star cannot support this.";
-  } else if (rs > R_STAR / 3) {
-    status = "Static star. Interior cap is the constant-density geometry, matched to the vacuum Flamm exterior.";
+  if (slice === "pg") {
+    btn.textContent = "Show the curved slice";
+    label.textContent = "Painlevé–Gullstrand slice · space is flat, space is falling";
+    status = collapsed()
+      ? "Rain frame. This slice of space is exactly flat. Streaks and the white dot fell from rest at infinity; their speed is √(rs/r). The horizon is where that reaches light speed. They cross it. r = 0 is the singularity."
+      : "Rain frame outside the star. Vacuum space is flat here. The stellar interior is a different geometry, so the streaks stop at the surface.";
   } else {
-    status = "Weak field. The slice is almost flat. Clocks still run slow by the lapse √(1 − rs/r).";
+    btn.textContent = "Show the rain frame";
+    label.textContent = "Schwarzschild t = const · exact Flamm embedding";
+    if (collapsed()) {
+      status = "Curved slice. Height is the embedding of space, not an extra direction. The throat is the horizon: radial distance piles up there. The white dot falls from rest and freezes in this time coordinate. It has not stopped.";
+    } else if (rs >= buch) {
+      status = "Past the Buchdahl limit rs = (8/9)R. A static constant-density star cannot support this.";
+    } else if (rs > R_STAR / 3) {
+      status = "Static star. The cap is the constant-density interior, matched to the vacuum exterior. Height is embedding, not a place.";
+    } else {
+      status = "Weak field. The slice is almost flat. Clocks still run slow by √(1 − rs/r). That time curvature is most of ordinary gravity.";
+    }
   }
   document.getElementById("status").textContent = status;
-  const innermost = collapsed() ? rs * 1.4 : R_STAR;
+  const innermost = collapsed() ? rs * 1.45 : R_STAR;
   document.getElementById("lapseValue").textContent = lapseAt(innermost).toFixed(2);
 
   const hawk = document.getElementById("hawking");
   if (!collapsed()) {
-    hawk.textContent = "No horizon, so no Hawking radiation. Raise rs to the stellar surface.";
+    hawk.textContent = "No horizon, so no Hawking radiation. Raise rs to the stellar surface. Cyan curve: a massive particle. Yellow: light.";
   } else {
     const T = 1 / (4 * Math.PI * rs);
-    const rLocal = rs * 1.02;
-    const local = T / Math.sqrt(1 - rs / rLocal);
+    const local = T / Math.sqrt(1 - rs / (rs * 1.02));
+    const cross = slice === "pg"
+      ? " Ingoing partners cross the horizon."
+      : " Ingoing partners freeze on the throat in this time.";
     hawk.textContent = "Hawking T_H = 1/(8πM) = " + T.toFixed(4)
-      + " (geometric). At r = 1.02 rs the local temperature is " + local.toFixed(3)
-      + ". Larger holes are colder. Zoom in: quanta crawl off the throat, then redshift.";
+      + ". At r = 1.02 rs the local temperature is " + local.toFixed(3)
+      + ". Larger holes are colder." + cross;
   }
-  const defl = document.getElementById("defl");
-  if (weakDeflection == null) {
-    defl.textContent = "";
-  } else {
-    defl.textContent = "Light deflection " + weakDeflection.toFixed(3)
-      + " rad · weak-field 4GM/b = " + weakExpected.toFixed(3) + " rad";
+
+  const parts = [];
+  if (weakDeflection != null) {
+    parts.push("Light deflection " + weakDeflection.toFixed(3) + " rad · 4GM/b = " + weakExpected.toFixed(3));
   }
+  if (orbitAdvance != null) {
+    const close = Math.abs(orbitAdvance - orbitWeak) < 0.15 * Math.max(0.05, Math.abs(orbitWeak));
+    parts.push(close
+      ? "Perihelion " + orbitAdvance.toFixed(2) + " rad/orbit, near 6πM/(a(1−e²)) = " + orbitWeak.toFixed(2)
+      : "Perihelion " + orbitAdvance.toFixed(2) + " rad/orbit. Weak-field 6πM/(a(1−e²)) = " + orbitWeak.toFixed(2) + " — too close for that formula. The cyan curve is the geodesic.");
+  }
+  document.getElementById("defl").textContent = parts.join("  ·  ");
 }
 
 function animate(now) {
   if (!animate.prev) animate.prev = now;
   const dt = Math.min(0.05, (now - animate.prev) / 1000);
   animate.prev = now;
-  simTime += dt;
   if (!dragging) theta += dt * 0.05;
-  if (Math.abs(rs - builtRs) > 1e-6) rebuild(false);
+  if (Math.abs(rs - builtRs) > 1e-6 || builtSlice !== slice) rebuild(false);
   updateCamera();
   stepClocks(dt);
   stepDots(dt);
+  stepPlunge(dt);
+  stepRain(dt);
   if (collapsed()) stepHawking(dt);
   else if (quanta.length) {
     quanta.length = 0;

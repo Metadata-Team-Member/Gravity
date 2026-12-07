@@ -27,7 +27,20 @@ body {
 }
 
 h1 { font-size: 1.35rem; color: #c5d0ff; margin-bottom: 2px; }
-.subtitle { font-size: 0.82rem; opacity: 0.75; margin-bottom: 10px; }
+.subtitle { font-size: 0.82rem; opacity: 0.75; margin-bottom: 8px; }
+
+button {
+  margin: 0 0 10px;
+  background: #141b33;
+  color: #d7e4ff;
+  border: 1px solid rgba(150, 175, 255, 0.45);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+button:hover { background: #1d2748; }
 
 .readouts {
   display: flex;
