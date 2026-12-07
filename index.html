@@ -3,25 +3,25 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Gravity — Spacetime Curvature Simulation</title>
+  <title>Gravity — Schwarzschild slice</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div id="container"></div>
   <div id="ui">
-    <h1>Gravity Simulation</h1>
-    <p class="subtitle">Schwarzschild spatial slice</p>
-    <div class="controls">
-      <button id="addSphere">Add Sphere</button>
-      <label>Mass: <span id="massValue">0</span></label>
-      <label>r<sub>s</sub>: <span id="rsValue">0</span></label>
+    <h1>Gravity</h1>
+    <p class="subtitle">Schwarzschild t = const · exact Flamm embedding</p>
+    <div class="readouts">
+      <span>r<sub>s</sub> <b id="rsValue">0</b></span>
+      <span>M <b id="mValue">0</b></span>
+      <span>α<sub>min</sub> <b id="lapseValue">1</b></span>
     </div>
-    <div id="status">Flat spacetime — no mass</div>
-    <div class="info">
-      <p>Scroll changes mass. Ctrl+scroll zooms. Lines are a constant-time slice: far away space is flat, and near the horizon they bend and pack onto the throat.</p>
-    </div>
+    <div id="status"></div>
+    <div id="hawking"></div>
+    <div id="defl"></div>
+    <p class="info">Scroll changes r<sub>s</sub>. Ctrl+scroll zooms onto the throat. Drag to look around. Line color is the clock rate. Yellow curves are light rays. Sparks on the horizon are Hawking quanta.</p>
   </div>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script src="script.js?v=6"></script>
+  <script src="script.js?v=7"></script>
 </body>
 </html>
