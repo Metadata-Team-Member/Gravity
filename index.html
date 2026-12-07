@@ -10,19 +10,17 @@
   <div id="container"></div>
   <div id="ui">
     <h1>Gravity Simulation</h1>
-    <p class="subtitle">Explore how mass & energy curve spacetime toward a black hole</p>
+    <p class="subtitle">3D spacetime grid · scroll to change mass</p>
     <div class="controls">
       <button id="addSphere">Add Sphere</button>
-      <button id="decrease">− Mass</button>
-      <button id="increase">+ Mass</button>
       <label>Mass: <span id="massValue">0</span></label>
     </div>
     <div id="status">Flat spacetime — no mass</div>
     <div class="info">
-      <p>Grid = spacetime. Sphere = mass/energy. Increase mass to deepen the curvature well. High mass → black hole (event horizon).</p>
+      <p>Scroll the mouse wheel to increase/decrease mass. Watch the 3D gridlines bunch up around the object. High mass → transparent black hole.</p>
     </div>
   </div>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script src="script.js"></script>
+  <script src="script.js?v=3"></script>
 </body>
 </html>
