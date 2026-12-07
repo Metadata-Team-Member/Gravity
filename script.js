@@ -85,13 +85,43 @@ function embed(r, phi) {
   return new THREE.Vector3(r * Math.cos(phi), zAt(r), r * Math.sin(phi));
 }
 
+function equatorPoint(r, phi) {
+  const R = slice === "pg" ? cylRadius(r) : r;
+  return new THREE.Vector3(R * Math.cos(phi), zAt(r), R * Math.sin(phi));
+}
+
 function embedRain(r, theta, phi) {
   const s = Math.sin(theta);
   return new THREE.Vector3(r * s * Math.cos(phi), r * Math.cos(theta), r * s * Math.sin(phi));
 }
 
+function blRadius(x, y, z) {
+  const a = aSpin();
+  const R2 = x * x + y * y;
+  if (a < 1e-6) return Math.sqrt(R2 + z * z);
+  const z2 = z * z;
+  const B = a * a - z2 - R2;
+  const disc = Math.max(0, B * B + 4 * a * a * z2);
+  return Math.sqrt(Math.max(0, (-B + Math.sqrt(disc)) / 2));
+}
+
+function zamoLapse(r) {
+  const M = massGeom();
+  const a = aSpin();
+  const delta = r * r - 2 * M * r + a * a;
+  if (delta <= 0) return 0;
+  const A = (r * r + a * a) ** 2 - a * a * delta;
+  if (!(A > 0)) return 0;
+  return Math.sqrt(Math.max(0, delta * r * r / A));
+}
+
+function clockLapse(r) {
+  if (collapsed() && chi > 0.02) return zamoLapse(r);
+  return lapseAt(r);
+}
+
 function flowColor(r) {
-  const v = Math.sqrt(rs / Math.max(r, 1e-4));
+  const v = riverBeta(Math.max(r, 1e-4));
   const u = Math.min(1, Math.pow(Math.min(v, 1), 0.55));
   if (v <= 1) return [0.28 + 0.72 * u, 0.62 - 0.45 * u, 0.98 - 0.9 * u];
   const k = Math.min(1, (v - 1) / 0.7);
@@ -433,10 +463,13 @@ function addLattice() {
   const colors = [];
   const n = coords.length;
   function pushSeg(ax, ay, az, bx, by, bz) {
-    const rm = Math.hypot((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
-    if (rm > R_MAX || rm < rmin) return;
-    const ca = flowColor(Math.max(Math.hypot(ax, ay, az), 1e-3));
-    const cb = flowColor(Math.max(Math.hypot(bx, by, bz), 1e-3));
+    const mid = Math.hypot((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+    if (mid < rmin) return;
+    const ra = blRadius(ax, ay, az);
+    const rb = blRadius(bx, by, bz);
+    if (Math.hypot(ax, ay, az) > R_MAX && Math.hypot(bx, by, bz) > R_MAX) return;
+    const ca = flowColor(Math.max(ra, 1e-3));
+    const cb = flowColor(Math.max(rb, 1e-3));
     positions.push(ax, ay, az, bx, by, bz);
     colors.push(ca[0], ca[1], ca[2], cb[0], cb[1], cb[2]);
   }
@@ -480,18 +513,14 @@ function rebuild(force) {
   const meridians = slice === "pg" ? 24 : 36;
   for (let m = 0; m < meridians; m++) {
     const phi = (m / meridians) * Math.PI * 2;
-    addColoredLine(gridGroup, radii.map((r) => ({ p: embed(r, phi), c: lineColor(r) })), opacity);
+    addColoredLine(gridGroup, radii.map((r) => ({ p: equatorPoint(r, phi), c: lineColor(r) })), opacity);
   }
   ringRadii(radii).forEach((r) => {
-    const y = zAt(r);
     const samples = [];
     const n = 80;
     for (let i = 0; i <= n; i++) {
       const phi = (i / n) * Math.PI * 2;
-      samples.push({
-        p: new THREE.Vector3(r * Math.cos(phi), y, r * Math.sin(phi)),
-        c: lineColor(r)
-      });
+      samples.push({ p: equatorPoint(r, phi), c: lineColor(r) });
     }
     addColoredLine(gridGroup, samples, slice === "pg" ? 0.28 : 0.34);
   });
@@ -823,7 +852,7 @@ function buildRays() {
   proShown = false;
   retShown = false;
   if (chi > 0.02) {
-    if (collapsed()) buildKerrOrbits();
+    if (collapsed() && slice === "pg") buildKerrOrbits();
     return;
   }
   const rpWeak = Math.min(R_MAX * 0.72, Math.max(collapsed() ? rs * 6 : R_STAR * 2.5, rs * 5));
@@ -955,19 +984,23 @@ function makeClocks() {
 
 function placeClocks() {
   const outer = R_MAX * 0.9;
-  const inner = collapsed() ? rs * 1.008 : R_STAR * 1.04;
+  const inner = collapsed()
+    ? (chi > 0.02 ? rPlus() * 1.06 : rs * 1.008)
+    : R_STAR * 1.04;
   const mid = inner + (outer - inner) * 0.5;
   const radii = [inner, mid, outer];
   const phis = [0.15, 2.35, 4.55];
-  const far = lapseAt(radii[2]);
+  const far = clockLapse(radii[2]);
   const scales = [0.82, 1.0, 1.25];
   clockGroup.children.forEach((g, i) => {
     const r = radii[i];
     g.userData.r = r;
-    const here = lapseAt(r);
+    const here = clockLapse(r);
     const q = far > 1e-8 ? here / far : 0;
     g.userData.rateText = q >= 0.995 ? "1×" : q < 0.005 ? "0×" : q.toFixed(2) + "×";
-    const p = embed(r, phis[i]);
+    const p = slice === "pg"
+      ? embedRiver(r, Math.PI / 2, phis[i])
+      : embed(r, phis[i]);
     p.y += 0.7;
     g.position.copy(p);
     const d = scales[i];
@@ -977,7 +1010,7 @@ function placeClocks() {
 
 function stepClocks(dt) {
   clockGroup.children.forEach((g) => {
-    const rate = lapseAt(g.userData.r);
+    const rate = clockLapse(g.userData.r);
     g.userData.angle = (g.userData.angle || 0) + dt * rate * 2.6;
     paintClock(g);
   });
@@ -1029,7 +1062,8 @@ function resetPlunge() {
 
 function plungeGoal() {
   if (!collapsed()) return R_STAR;
-  return (slice === "pg" ? rPlus() : rs) * 1.02;
+  if (slice === "pg") return Math.max(0.15, rPlus() * 0.4);
+  return rs * 1.004;
 }
 
 function plungePosition() {
@@ -1062,8 +1096,8 @@ function stepPlunge(dt) {
     let vr;
     if (slice === "pg") vr = -riverBeta(Math.max(plungeR, goal)) * visual;
     else {
-      const alpha = Math.max(0, 1 - rs / Math.max(plungeR, rs * 1.001));
-      vr = -Math.max(alpha, 0.08) * Math.sqrt(rs / Math.max(plungeR, rs)) * visual;
+      const alpha = Math.max(0, 1 - rs / Math.max(plungeR, rs * 1.0001));
+      vr = -alpha * Math.sqrt(rs / Math.max(plungeR, rs)) * visual;
     }
     plungeR += vr * dt;
     if (plungeR <= goal) {
@@ -1076,7 +1110,7 @@ function stepPlunge(dt) {
     plungeR = goal;
     plungeFade = 1;
     plungeHold += dt;
-    if (plungeHold > 1.25) beginBreakup();
+    if (plungeHold > 2.4) resetPlunge();
   } else {
     plungeR = goal;
     plungeHold += dt;
@@ -1151,8 +1185,13 @@ function inHawkingRange() {
   return collapsed() && zoomFactor() >= 1.15;
 }
 
+function horizonRing() {
+  if (!collapsed()) return Math.max(rs, 0.2);
+  return slice === "pg" ? cylRadius(rPlus()) : rs;
+}
+
 function stepHawking(dt) {
-  glow.scale.setScalar(Math.max(rs, 0.2));
+  glow.scale.setScalar(horizonRing());
   if (!inHawkingRange()) {
     quanta.length = 0;
     hawkingGeom.setDrawRange(0, 0);
@@ -1222,7 +1261,7 @@ function stepHawking(dt) {
   hawkingGeom.attributes.color.needsUpdate = true;
   hawkingMat.size = Math.max(0.28, rs * 0.11) * (0.8 + 0.12 * Math.min(zoom, 4));
   glow.material.opacity = Math.min(0.62, 0.04 + 0.07 * zoom);
-  glow.scale.setScalar(rs);
+  glow.scale.setScalar(horizonRing());
 }
 
 function focusHeight() {
@@ -1389,10 +1428,14 @@ function writeThermo() {
   if (T < 1e-6) tempText = (T * 1e9).toFixed(2) + " nK";
   else if (T < 0.01) tempText = (T * 1e6).toFixed(2) + " µK";
   else tempText = sci(T) + " K";
+  const grams = massKg * 1000;
+  const species = grams < 1e18
+    ? "This mass is hot enough that neutrinos and other light species are emitted too. Page 1976 found that raises the power by about ten over this blackbody number. "
+    : "A hole this cold emits only photons and gravitons. Page's greybodies make that life about half the blackbody number. Neutrinos matter only for much smaller holes. ";
   el.textContent = "T_H = " + tempText
     + " (Kerr factor " + factor.toFixed(3) + " × the Schwarzschild value). "
-    + "Photon-greybody lifetime, spin ignored: " + sci(years) + " yr. "
-    + "Photons plus gravitons shorten that by about two. "
+    + "Horizon-area blackbody lifetime, spin ignored: " + sci(years) + " yr. "
+    + species
     + "Age of the universe ≈ 1.4×10^10 yr. "
     + "Sparks show where the modes start. They are not this emission rate, and the diagram size is not this mass.";
 }
@@ -1450,16 +1493,16 @@ function updateHud() {
       : "Painlevé–Gullstrand slice · space is flat, space is falling";
     status = collapsed()
       ? (chi > 0.02
-        ? "Kerr rain. The lines stay straight. Cyan is the prograde orbit and violet is the retrograde one. Streaks fall inward with no swirl. Blue arrows are dragged frames. The orange wire is the ergosphere."
-        : "Rain frame. These lines stay straight at every mass. That is exact: this slice of space is flat. Mass only changes the flow v = √(rs/r), so the red region and the horizon grow. The white dot crosses the horizon. r = 0 is the singularity.")
+        ? "Kerr rain. The lines stay straight, and they turn red where the inflow reaches light, which is the horizon. Cyan is the prograde orbit and violet is the retrograde one. Streaks fall inward with no swirl. Clock numbers are zero-angular-momentum observers against the far clock. Blue arrows are dragged frames. The orange wire is the ergosphere. The white dot crosses the horizon and is not destroyed there."
+        : "Rain frame. These lines stay straight at every mass. That is exact: this slice of space is flat. Mass only changes the flow v = √(rs/r), so the red region and the horizon grow. The white dot crosses the horizon. It is not destroyed there. r = 0 is the singularity.")
       : "Rain frame outside the star. The lines stay straight. Mass speeds the fall. A spinning star is not the Kerr vacuum, so spin is drawn once a horizon exists.";
   } else {
     btn.textContent = "Show the rain frame";
     label.textContent = "Schwarzschild t = const · exact Flamm embedding";
     if (collapsed()) {
       status = chi > 0.02
-        ? "The funnel height is exact only for zero spin. Cyan and violet are the Kerr prograde and retrograde orbits."
-        : "Curved slice. Height is the embedding of space, not an extra direction. The throat is the horizon: radial distance piles up there. The white dot falls from rest and freezes in this time coordinate. It has not stopped.";
+        ? "The funnel height is exact only for zero spin. Switch to the rain frame for the oblate horizon, the ergosphere, and the Kerr orbits."
+        : "Curved slice. Height is the embedding of space, not an extra direction. The throat is the horizon: radial distance piles up there. The white dot falls from rest and freezes in this time coordinate. It has not stopped, and it has not broken apart.";
     } else if (rs >= buch) {
       status = "Past the Buchdahl limit rs = (8/9)R. A static constant-density star cannot support this.";
     } else if (rs > R_STAR / 3) {
@@ -1469,22 +1512,30 @@ function updateHud() {
     }
   }
   document.getElementById("status").textContent = status;
-  const innermost = collapsed() ? rs * 1.45 : R_STAR;
-  document.getElementById("lapseValue").textContent = lapseAt(innermost).toFixed(2);
+  const innermost = !collapsed()
+    ? R_STAR
+    : (chi > 0.02 ? rPlus() * 1.45 : rs * 1.45);
+  document.getElementById("lapseValue").textContent = clockLapse(innermost).toFixed(2);
 
   const hawk = document.getElementById("hawking");
   if (!collapsed()) {
     hawk.textContent = "No horizon, so no Hawking radiation. Raise rs to the stellar surface, then Ctrl+scroll in. Cyan is a massive particle. Yellow is light.";
   } else {
-    const T = 1 / (4 * Math.PI * rs);
-    const local = T / Math.sqrt(1 - rs / (rs * 1.02));
+    const factor = kerrTempFactor();
+    const T = factor / (4 * Math.PI * rs);
+    const rLoc = (chi > 0.02 ? rPlus() : rs) * 1.02;
+    const alpha = Math.max(1e-4, clockLapse(rLoc));
+    const local = T / alpha;
+    const where = chi > 0.02
+      ? "At 1.02 r+ a zero-angular-momentum observer measures " + local.toFixed(3) + "."
+      : "At r = 1.02 rs the local temperature is " + local.toFixed(3) + ".";
     const cross = slice === "pg"
       ? " Ingoing partners cross the horizon."
       : " Ingoing partners freeze on the throat in this time.";
     hawk.textContent = inHawkingRange()
-      ? "Hawking T_H = 1/(8πM) = " + T.toFixed(4)
-        + ". At r = 1.02 rs the local temperature is " + local.toFixed(3)
-        + ". Larger holes are colder." + cross
+      ? "Hawking T_H = " + (chi > 0.02 ? factor.toFixed(3) + "/(8πM) = " : "1/(8πM) = ") + T.toFixed(4)
+        + ". " + where
+        + " Larger holes are colder." + cross
       : "Zoom in with Ctrl+scroll to see the Hawking quanta. They are cleared when you zoom back out.";
   }
 

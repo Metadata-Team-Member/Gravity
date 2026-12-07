@@ -31,5 +31,5 @@ Clocks use the static lapse. There are no static observers inside the horizon.
 - Spin \(a/M\) from 0 to 0.998. The rain-frame grid stays flat. The Doran river falls inward with no swirl, \(\beta=\sqrt{2Mr}/\sqrt{r^2+a^2}\), and equals light on the horizon. The horizon is oblate. The orange wire is the ergosphere. Blue arrows are zero-angular-momentum frames at \(\Omega=-g_{t\phi}/g_{\phi\phi}\), not the river.
 - The panel shadow is Bardeen's critical curve for an edge-on observer, in units of \(M\). The faint circle is the Schwarzschild shadow \(3\sqrt{3}\,M\).
 - The funnel is exact only at zero spin. The cyan orbit and the yellow rays are Schwarzschild, so they are hidden once the hole spins.
-- Physical mass sets only \(T_H\) and the lifetime. \(T_H\) uses the Kerr surface gravity. The lifetime \(5120\pi G^2 M^3/(\hbar c^4)\) ignores spin; photons plus gravitons shorten it by about a factor of two. The sparks are not that emission rate, and the diagram size is not that mass.
+- Physical mass sets only \(T_H\) and the lifetime. \(T_H\) uses the Kerr surface gravity. The printed lifetime is the horizon-area blackbody value \(5120\pi G^2 M^3/(\hbar c^4)\), which ignores spin and greybodies. For a cold hole, Page's photon and graviton rates shorten that by about two. The sparks are not that emission rate, and the diagram size is not that mass.
 
