@@ -2,7 +2,7 @@
 
 Two exact slices of the same Schwarzschild spacetime, plus the equatorial geodesics.
 
-**Live:** https://metadata-team-member.github.io/Gravity/
+**Live:** https://gravity.proteastar.com/
 
 ## Controls
 
